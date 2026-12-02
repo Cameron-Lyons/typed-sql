@@ -3,32 +3,97 @@ import ./model.bend as M
 import ./lexer.bend as L
 
 def require(ok: Bool, msg: String) -> M.Checked(Unit):
-  match ok:
-    case True{}: Done{Unit{}}
-    case False{}: Fail{msg}
+  M.require(ok, msg)
+
+def same_kind(a: M.SqlType, b: M.SqlType) -> Bool:
+  M.same_kind(a, b)
+
+def contains(xs: L.Tokens, name: String) -> Bool:
+  List.contains(~String, ~String.eq, xs, name)
 
 # A conservative set of SQL words for portable unquoted identifiers.
-def reserved(+s: String) -> Bool:
-  List.contains(~String, ~String.eq,
-    ["abort","action","add","after","all","alter","always","analyse","analyze","and","any","array","as","asc",
-     "asymmetric","attach","authorization","autoincrement","before","begin","between","bigint","binary",
-     "bool","boolean","both","by","cascade","case","cast","check","collate","collation","column",
-     "commit","concurrently","conflict","constraint","create","cross","current","current_catalog",
-     "current_date","current_role","current_schema","current_time","current_timestamp","current_user",
-     "database","default","deferrable","deferred","delete","desc","detach","distinct","do","drop",
-     "each","else","end","escape","except","exclude","exclusive","exists","explain","fail","false",
-     "fetch","filter","first","following","for","foreign","freeze","from","full","generated","glob",
-     "grant","group","groups","having","if","ignore","ilike","immediate","in","index","indexed",
-     "initially","inner","insert","instead","int","integer","intersect","into","is","isnull","join",
-     "key","last","lateral","leading","left","like","limit","localtime","localtimestamp","match",
-     "materialized","natural","no","not","nothing","notnull","null","nulls","of","offset","on",
-     "only","or","order","others","outer","over","overlaps","partition","placing","plan","pragma",
-     "preceding","primary","query","raise","range","recursive","references","regexp","reindex",
-     "release","rename","replace","restrict","returning","right","rollback","row","rows","savepoint",
-     "select","session_user","set","similar","some","symmetric","system_user","table","table_sample","tablesample",
-     "temp","temporary","text","then","ties","to","trailing","transaction","trigger","true",
-     "unbounded","union","unique","update","user","using","vacuum","values","variadic","verbose",
-     "view","virtual","when","where","window","with","without"], s)
+# Bucketed by first character to avoid scanning all 178 words per identifier.
+def reserved_a_f(code: U32, s: String) -> Bool:
+  match code:
+    case 97:
+      contains(["abort","action","add","after","all","alter","always","analyse","analyze","and","any","array","as","asc","asymmetric","attach","authorization","autoincrement"], s)
+    case 98:
+      contains(["before","begin","between","bigint","binary","bool","boolean","both","by"], s)
+    case 99:
+      contains(["cascade","case","cast","check","collate","collation","column","commit","concurrently","conflict","constraint","create","cross","current","current_catalog","current_date","current_role","current_schema","current_time","current_timestamp","current_user"], s)
+    case 100:
+      contains(["database","default","deferrable","deferred","delete","desc","detach","distinct","do","drop"], s)
+    case 101:
+      contains(["each","else","end","escape","except","exclude","exclusive","exists","explain"], s)
+    case 102:
+      contains(["fail","false","fetch","filter","first","following","for","foreign","freeze","from","full"], s)
+    case _: False{}
+
+def reserved_g_m(code: U32, s: String) -> Bool:
+  match code:
+    case 103:
+      contains(["generated","glob","grant","group","groups"], s)
+    case 104:
+      contains(["having"], s)
+    case 105:
+      contains(["if","ignore","ilike","immediate","in","index","indexed","initially","inner","insert","instead","int","integer","intersect","into","is","isnull"], s)
+    case 106:
+      contains(["join"], s)
+    case 107:
+      contains(["key"], s)
+    case 108:
+      contains(["last","lateral","leading","left","like","limit","localtime","localtimestamp"], s)
+    case 109:
+      contains(["match","materialized"], s)
+    case _: False{}
+
+def reserved_n_s(code: U32, s: String) -> Bool:
+  match code:
+    case 110:
+      contains(["natural","no","not","nothing","notnull","null","nulls"], s)
+    case 111:
+      contains(["of","offset","on","only","or","order","others","outer","over","overlaps"], s)
+    case 112:
+      contains(["partition","placing","plan","pragma","preceding","primary"], s)
+    case 113:
+      contains(["query"], s)
+    case 114:
+      contains(["raise","range","recursive","references","regexp","reindex","release","rename","replace","restrict","returning","right","rollback","row","rows"], s)
+    case 115:
+      contains(["savepoint","select","session_user","set","similar","some","symmetric","system_user"], s)
+    case _: False{}
+
+def reserved_t_w(code: U32, s: String) -> Bool:
+  match code:
+    case 116:
+      contains(["table","table_sample","tablesample","temp","temporary","text","then","ties","to","trailing","transaction","trigger","true"], s)
+    case 117:
+      contains(["unbounded","union","unique","update","user","using"], s)
+    case 118:
+      contains(["vacuum","values","variadic","verbose","view","virtual"], s)
+    case 119:
+      contains(["when","where","window","with","without"], s)
+    case _: False{}
+
+def reserved_hi(low: Bool, code: U32, s: String) -> Bool:
+  match low:
+    case True{}: reserved_n_s(code, s)
+    case False{}: reserved_t_w(code, s)
+
+def reserved_lo(low: Bool, code: U32, s: String) -> Bool:
+  match low:
+    case True{}: reserved_a_f(code, s)
+    case False{}: reserved_g_m(code, s)
+
+def reserved_dispatch(first_half: Bool, +code: U32, s: String) -> Bool:
+  match first_half:
+    case True{}: reserved_lo(U32.is_le(code, 102), code, s)
+    case False{}: reserved_hi(U32.is_le(code, 115), code, s)
+
+def reserved(s: String) -> Bool:
+  match s:
+    case SNil{}: False{}
+    case SCon{Chr{+code}, rest}: reserved_dispatch(U32.is_le(code, 109), code, SCon{Chr{code}, rest})
 
 def valid_name(+name: String) -> M.Checked(Unit):
   require(L.identifier(name) && Bool.not(reserved(name)), "expected an unquoted SQL identifier, got " ++ name)
@@ -38,26 +103,35 @@ def has_field(fs: M.Fields, +name: String) -> Bool:
     case Nil{}: False{}
     case M.Field{n, _, _} <> t: String.eq(name, n) || has_field(t, name)
 
-def lookup(fs: M.Fields, +name: String) -> M.Checked(M.Field):
-  match fs:
-    case Nil{}: Fail{"unknown column: " ++ name}
-    case M.Field{+n, +kind, +nullable} <> t:
-      next = Bool.pick(Unit -> M.Checked(M.Field), String.eq(n, name),
-        _ => Done{M.Field{n, kind, nullable}}, _ => lookup(t, name))
-      next(Unit{})
+def lookup_hit(hit: Bool, n: String, kind: M.SqlType, nullable: Bool) -> Maybe<&2, M.Field>:
+  match hit:
+    case True{}: Some{M.Field{n, kind, nullable}}
+    case False{}: None{}
 
-def has_table(tables: M.Schema, +name: String) -> Bool:
-  match tables:
-    case Nil{}: False{}
-    case M.Table{n, _, _, _} <> t: String.eq(name, n) || has_table(t, name)
+def lookup_go(fs: M.Fields, +name: String, found: Maybe<&2, M.Field>) -> M.Checked(M.Field):
+  match fs found:
+    case _ Some{f}: Done{f}
+    case Nil{} None{}: Fail{"unknown column: " ++ name}
+    case M.Field{+n, kind, nullable} <> t None{}:
+      lookup_go(t, name, lookup_hit(String.eq(n, name), n, kind, nullable))
 
-def find_table(tables: M.Schema, +name: String) -> M.Checked(M.Fields):
-  match tables:
-    case Nil{}: Fail{"unknown table: " ++ name}
-    case M.Table{n, fs, _, _} <> t:
-      next = Bool.pick(Unit -> M.Checked(M.Fields), String.eq(n, name),
-        _ => Done{fs}, _ => find_table(t, name))
-      next(Unit{})
+def lookup(fs: M.Fields, name: String) -> M.Checked(M.Field):
+  lookup_go(fs, name, None{})
+
+def find_table_hit(hit: Bool, fs: M.Fields) -> Maybe<&2, M.Fields>:
+  match hit:
+    case True{}: Some{fs}
+    case False{}: None{}
+
+def find_table_go(tables: M.Schema, +name: String, found: Maybe<&2, M.Fields>) -> M.Checked(M.Fields):
+  match tables found:
+    case _ Some{fs}: Done{fs}
+    case Nil{} None{}: Fail{"unknown table: " ++ name}
+    case M.Table{n, fs, _, _} <> t None{}:
+      find_table_go(t, name, find_table_hit(String.eq(n, name), fs))
+
+def find_table(tables: M.Schema, name: String) -> M.Checked(M.Fields):
+  find_table_go(tables, name, None{})
 
 def kind(s: String) -> M.Checked(M.SqlType):
   match s:
@@ -69,15 +143,20 @@ def kind(s: String) -> M.Checked(M.SqlType):
     case "boolean": Done{M.SqlBool{}}
     case _: Fail{"unsupported SQL type: " ++ s}
 
+def table_hit(hit: Bool, n: String, fs: M.Fields, defaults: L.Tokens, keys: List<&2, L.Tokens>) -> Maybe<&2, M.Table>:
+  match hit:
+    case True{}: Some{M.Table{n, fs, defaults, keys}}
+    case False{}: None{}
 
-def table(tables: M.Schema, +name: String) -> M.Checked(M.Table):
-  match tables:
-    case Nil{}: Fail{"unknown table: " ++ name}
-    case +h <> t:
-      M.Table{n, _, _, _} = h
-      next = Bool.pick(Unit -> M.Checked(M.Table), String.eq(n, name),
-        _ => Done{h}, _ => table(t, name))
-      next(Unit{})
+def table_go(tables: M.Schema, +name: String, found: Maybe<&2, M.Table>) -> M.Checked(M.Table):
+  match tables found:
+    case _ Some{found_table}: Done{found_table}
+    case Nil{} None{}: Fail{"unknown table: " ++ name}
+    case M.Table{+n, fs, defaults, keys} <> t None{}:
+      table_go(t, name, table_hit(String.eq(n, name), n, fs, defaults, keys))
+
+def table(tables: M.Schema, name: String) -> M.Checked(M.Table):
+  table_go(tables, name, None{})
 
 def defaults_of(t: M.Table) -> L.Tokens:
   M.Table{_, _, defaults, _} = t
@@ -87,16 +166,6 @@ def default_columns(tables: M.Schema, name: String) -> M.Checked(L.Tokens):
   do M.Checked<L.Tokens>:
     result : M.Table <- table(tables, name)
     return defaults_of(result)
-
-def same_kind(a: M.SqlType, b: M.SqlType) -> Bool:
-  match a b:
-    case M.SqlInt{} M.SqlInt{}: True{}
-    case M.SqlText{} M.SqlText{}: True{}
-    case M.SqlBool{} M.SqlBool{}: True{}
-    case _ _: False{}
-
-def contains(xs: L.Tokens, name: String) -> Bool:
-  List.contains(~String, ~String.eq, xs, name)
 
 def add_name(+name: String, +seen: L.Tokens) -> M.Checked(L.Tokens):
   do M.Checked<L.Tokens>:
@@ -187,14 +256,6 @@ def with_default(value: L.Tokens, opts: Options) -> M.Checked(Options):
 type OptionsResult is Data:
   OptionsResult{opts: Options, tail: L.Tokens}
 
-def options_value(result: OptionsResult) -> Options:
-  OptionsResult{opts, _} = result
-  opts
-
-def options_tail(result: OptionsResult) -> L.Tokens:
-  OptionsResult{_, tail} = result
-  tail
-
 def with_reference(r: ReferenceResult, opts: Options) -> M.Checked(OptionsResult):
   ReferenceResult{ref, rest} = r
   Options{pk, nn, nul, uq, defval, +refs, names} = opts
@@ -248,42 +309,48 @@ def named_option(ts: L.Tokens, opts: Options) -> M.Checked(OptionsResult):
         return OptionsResult{Options{pk, nn, nul, uq, defval, refs, named}, next <> t}
     case _: Fail{"expected a named column constraint"}
 
-def constraint_kind(+word: String) -> Nat:
-  Bool.pick(Nat, String.eq(word, "primary"), 0n, Bool.pick(Nat, String.eq(word, "not"), 1n, Bool.pick(Nat, String.eq(word, "null"), 2n, Bool.pick(Nat, String.eq(word, "unique"), 3n, Bool.pick(Nat, String.eq(word, "default"), 4n, Bool.pick(Nat, String.eq(word, "references"), 5n, Bool.pick(Nat, String.eq(word, "constraint"), 6n, 7n)))))))
+def constraint_kind(+word: String) -> U32:
+  Bool.pick(U32, String.eq(word, "primary"), 0,
+    Bool.pick(U32, String.eq(word, "not"), 1,
+      Bool.pick(U32, String.eq(word, "null"), 2,
+        Bool.pick(U32, String.eq(word, "unique"), 3,
+          Bool.pick(U32, String.eq(word, "default"), 4,
+            Bool.pick(U32, String.eq(word, "references"), 5,
+              Bool.pick(U32, String.eq(word, "constraint"), 6, 7)))))))
 
-def constraint_tag(tag: Nat, word: String, ts: L.Tokens, column: String, opts: Options) -> M.Checked(OptionsResult):
+def constraint_tag(tag: U32, word: String, ts: L.Tokens, column: String, opts: Options) -> M.Checked(OptionsResult):
   match tag:
-    case 0n:
+    case 0:
       Options{+pk, nn, +nul, uq, defval, refs, names} = opts
       do M.Checked<OptionsResult>:
         t : L.Tokens <- expected_token(ts, "key")
         require(Bool.not(pk || nul), "conflicting PRIMARY KEY")
         return OptionsResult{Options{True{}, nn, nul, uq, defval, refs, names}, t}
-    case 1n:
+    case 1:
       Options{pk, +nn, +nul, uq, defval, refs, names} = opts
       do M.Checked<OptionsResult>:
         t : L.Tokens <- expected_token(ts, "null")
         require(Bool.not(nn || nul), "conflicting NOT NULL")
         return OptionsResult{Options{pk, True{}, nul, uq, defval, refs, names}, t}
-    case 2n:
+    case 2:
       Options{+pk, +nn, +nul, uq, defval, refs, names} = opts
       do M.Checked<OptionsResult>:
         require(Bool.not(pk || nn || nul), "conflicting NULL")
         return OptionsResult{Options{pk, nn, True{}, uq, defval, refs, names}, ts}
-    case 3n:
+    case 3:
       Options{pk, nn, nul, +uq, defval, refs, names} = opts
       do M.Checked<OptionsResult>:
         require(Bool.not(uq), "duplicate UNIQUE")
         return OptionsResult{Options{pk, nn, nul, True{}, defval, refs, names}, ts}
-    case 4n:
+    case 4:
       do M.Checked<OptionsResult>:
         parsed : L.Split <- default_tokens(ts)
         default_step(parsed, opts)
-    case 5n:
+    case 5:
       do M.Checked<OptionsResult>:
         parsed : ReferenceResult <- reference(ts, [column])
         with_reference(parsed, opts)
-    case 6n: named_option(ts, opts)
+    case 6: named_option(ts, opts)
     case _: Fail{"unsupported column constraint: " ++ word}
 
 def constraint_keyword(+word: String, ts: L.Tokens, column: String, opts: Options) -> M.Checked(OptionsResult):
@@ -295,14 +362,16 @@ def constraint_step(ts: L.Tokens, column: String, opts: Options) -> M.Checked(Op
     case Nil{}: Fail{"expected column constraint"}
 
 # A sub-parser returns the unconsumed suffix; fuel bounds the iteration.
-def constraints(fuel: Nat, ts: L.Tokens, +column: String, opts: Options) -> M.Checked(Options):
-  match fuel ts:
-    case _ Nil{}: Done{opts}
+def constraints_go(fuel: Nat, +column: String, state: M.Checked(OptionsResult)) -> M.Checked(Options):
+  match fuel state:
+    case _ Fail{msg}: Fail{msg}
+    case _ Done{OptionsResult{opts, Nil{}}}: Done{opts}
     case 0n _: Fail{"incomplete column constraint"}
-    case 1n+n h <> t:
-      do M.Checked<Options>:
-        +pair : OptionsResult <- constraint_step(h <> t, column, opts)
-        constraints(n, options_tail(pair), column, options_value(pair))
+    case 1n+n Done{OptionsResult{opts, h <> t}}:
+      constraints_go(n, column, constraint_step(h <> t, column, opts))
+
+def constraints(fuel: Nat, ts: L.Tokens, column: String, opts: Options) -> M.Checked(Options):
+  constraints_go(fuel, column, Done{OptionsResult{opts, ts}})
 
 def default_literal(value: L.Tokens, kind: M.SqlType, nullable: Bool) -> Bool:
   match value kind:
@@ -315,11 +384,11 @@ def default_literal(value: L.Tokens, kind: M.SqlType, nullable: Bool) -> Bool:
     case _ _: False{}
 
 # PostgreSQL narrows INT and INTEGER defaults at CREATE TABLE time.
-def integer32_literal(+raw: String, +negative: Bool) -> Bool:
+def integer32_literal(+raw: String, negative: Bool) -> Bool:
   +s = L.significant(raw)
   +len = String.length(s)
   limit = Bool.pick(String, negative, "2147483648", "2147483647")
-  L.integer_literal(raw, negative) && (Nat.is_lt(len, 10n) || (Nat.is_eq(len, 10n) && String.is_le(s, limit)))
+  Bool.not(String.is_empty(raw)) && L.digits(s) && (Nat.is_lt(len, 10n) || (Nat.is_eq(len, 10n) && String.is_le(s, limit)))
 
 def integer32_default(value: L.Tokens) -> Bool:
   match value:
@@ -343,6 +412,16 @@ def null_default(value: Maybe<&2, L.Tokens>) -> Bool:
     case Some{["null"]}: True{}
     case _: False{}
 
+def cons_if(-A: Data, cond: Bool, head: A, tail: List<&2, A>) -> List<&2, A>:
+  match cond:
+    case True{}: head <> tail
+    case False{}: tail
+
+def set_if(-A: Data, cond: Bool, value: A, current: A) -> A:
+  match cond:
+    case True{}: value
+    case False{}: current
+
 type Build is Data:
   Build{fields: M.Fields, integers: L.Tokens, explicit_nulls: L.Tokens,
     defaults: L.Tokens, keys: L.Groups, primary: L.Tokens, refs: Foreigns, names: L.Tokens,
@@ -350,7 +429,7 @@ type Build is Data:
 
 def add_column(+name: String, +ty: String, +kind: M.SqlType, opts: Options, build: Build) -> M.Checked(Build):
   Options{+pk, +nn, nul, uq, +value, refs, names} = opts
-  Build{+fs, +integers, +nulls, +defaults, +keys, +primary, old_refs, old_names, +null_defaults} = build
+  Build{+fs, integers, nulls, defaults, keys, +primary, old_refs, old_names, null_defaults} = build
   do M.Checked<Build>:
     valid_name(name)
     require(Bool.not(contains(["ctid", "xmin", "xmax", "cmin", "cmax", "tableoid"], name)), "PostgreSQL system column: " ++ name)
@@ -359,19 +438,19 @@ def add_column(+name: String, +ty: String, +kind: M.SqlType, opts: Options, buil
     has_default : Bool <- default_ok(value, kind, Bool.not(pk || nn), ty)
     constraint_names : L.Tokens <- add_names(names, old_names)
     return Build{M.Field{name, kind, Bool.not(nn)} <> fs,
-      Bool.pick(L.Tokens, String.eq(ty, "integer"), name <> integers, integers),
-      Bool.pick(L.Tokens, nul, name <> nulls, nulls),
-      Bool.pick(L.Tokens, has_default, name <> defaults, defaults),
-      Bool.pick(L.Groups, uq, [name] <> keys, keys),
-      Bool.pick(L.Tokens, pk, [name], primary), List.append(&2, Foreign, refs, old_refs), constraint_names,
-      Bool.pick(L.Tokens, null_default(value), name <> null_defaults, null_defaults)}
+      cons_if(String, String.eq(ty, "integer"), name, integers),
+      cons_if(String, nul, name, nulls),
+      cons_if(String, has_default, name, defaults),
+      cons_if(L.Tokens, uq, [name], keys),
+      set_if(L.Tokens, pk, [name], primary), List.append(&2, Foreign, refs, old_refs), constraint_names,
+      cons_if(String, null_default(value), name, null_defaults)}
 
 def with_key(+cols: L.Tokens, +pk: Bool, build: Build) -> M.Checked(Build):
-  Build{fs, integers, nulls, defaults, +keys, +primary, refs, names, null_defaults} = build
+  Build{fs, integers, nulls, defaults, keys, +primary, refs, names, null_defaults} = build
   do M.Checked<Build>:
     require(Bool.not(pk) || List.is_empty(&2, String, primary), "multiple PRIMARY KEY constraints")
-    return Build{fs, integers, nulls, defaults, Bool.pick(L.Groups, pk, keys, cols <> keys),
-      Bool.pick(L.Tokens, pk, cols, primary), refs, names, null_defaults}
+    return Build{fs, integers, nulls, defaults, cons_if(L.Tokens, Bool.not(pk), cols, keys),
+      set_if(L.Tokens, pk, cols, primary), refs, names, null_defaults}
 
 def add_foreign(parsed: ReferenceResult, build: Build) -> M.Checked(Build):
   ReferenceResult{ref, rest} = parsed
@@ -414,14 +493,6 @@ def named_constraint(name: String, ts: L.Tokens, build: Build) -> M.Checked(Buil
 type ColumnResult is Data:
   ColumnResult{build: Build, closed: Bool}
 
-def column_build(result: ColumnResult) -> Build:
-  ColumnResult{build, _} = result
-  build
-
-def column_closed(result: ColumnResult) -> Bool:
-  ColumnResult{_, closed} = result
-  closed
-
 def named_table(ts: L.Tokens, build: Build) -> M.Checked(Build):
   match ts:
     case name <> rest: named_constraint(name, rest, build)
@@ -437,13 +508,13 @@ def column_definition(ts: L.Tokens, +name: String, build: Build, closed: Bool) -
         add_column(name, ty, k, opts, build)
     case Nil{}: Fail{"expected column type"}
 
-def column_tag(tag: Nat, name: String, rest: L.Tokens, build: Build, closed: Bool) -> M.Checked(ColumnResult):
+def column_tag(tag: U32, name: String, rest: L.Tokens, build: Build, closed: Bool) -> M.Checked(ColumnResult):
   match tag:
-    case 0n:
+    case 0:
       do M.Checked<ColumnResult>:
         next : Build <- named_table(rest, build)
         return ColumnResult{next, True{}}
-    case 1n:
+    case 1:
       do M.Checked<ColumnResult>:
         next : Build <- table_constraint(name <> rest, build)
         return ColumnResult{next, True{}}
@@ -455,18 +526,20 @@ def column_tag(tag: Nat, name: String, rest: L.Tokens, build: Build, closed: Boo
 def column_item(ts: L.Tokens, build: Build, closed: Bool) -> M.Checked(ColumnResult):
   match ts:
     case +name <> rest:
-      tag = Bool.pick(Nat, String.eq(name, "constraint"), 0n,
-        Bool.pick(Nat, contains(["primary", "unique", "foreign"], name), 1n, 2n))
+      tag = Bool.pick(U32, String.eq(name, "constraint"), 0,
+        Bool.pick(U32, contains(["primary", "unique", "foreign"], name), 1, 2))
       column_tag(tag, name, rest, build, closed)
     case Nil{}: Fail{"expected column or table constraint"}
 
+def columns_go(groups: L.Groups, state: M.Checked(ColumnResult)) -> M.Checked(Build):
+  match groups state:
+    case _ Fail{msg}: Fail{msg}
+    case Nil{} Done{ColumnResult{build, _}}: Done{build}
+    case ts <> t Done{ColumnResult{build, closed}}:
+      columns_go(t, column_item(ts, build, closed))
+
 def columns(groups: L.Groups, build: Build, closed: Bool) -> M.Checked(Build):
-  match groups:
-    case Nil{}: Done{build}
-    case ts <> t:
-      do M.Checked<Build>:
-        +next : ColumnResult <- column_item(ts, build, closed)
-        columns(t, column_build(next), column_closed(next))
+  columns_go(groups, Done{ColumnResult{build, closed}})
 
 def known_columns(xs: L.Tokens, +fields: M.Fields) -> M.Checked(Unit):
   match xs:
@@ -521,33 +594,41 @@ def primary_defaults(primary: L.Tokens, +null_defaults: L.Tokens) -> M.Checked(U
         require(Bool.not(contains(null_defaults, name)), "PRIMARY KEY column cannot DEFAULT NULL: " ++ name)
         primary_defaults(rest, null_defaults)
 
+def is_single(xs: L.Tokens) -> Bool:
+  match xs:
+    case [_]: True{}
+    case _: False{}
+
 def finish_table(+name: String, build: Build, catalog: Catalog) -> M.Checked(Catalog):
   Build{+fields, integers, nulls, defaults, +keys, +primary, refs, _, null_defaults} = build
   Catalog{tables, groups, names} = catalog
   do M.Checked<Catalog>:
     require(Bool.not(List.is_empty(&2, M.Field, fields)), "a table needs at least one column")
     known_keys(keys, fields)
-    primary_columns(primary, fields, integers, nulls, Nat.is_eq(List.length(&2, String, primary), 1n))
+    primary_columns(primary, fields, integers, nulls, is_single(primary))
     primary_defaults(primary, null_defaults)
-    all_keys : L.Groups = Bool.pick(L.Groups, List.is_empty(&2, String, primary), keys, primary <> keys)
+    all_keys : L.Groups = cons_if(L.Tokens, Bool.not(List.is_empty(&2, String, primary)), primary, keys)
     return Catalog{M.Table{name, nonnull_keys(List.reverse(&2, M.Field, fields), primary), List.reverse(&2, String, defaults), all_keys} <> tables,
-      References{name, refs} <> groups, Set.add(names, name)}
+      References{name, refs} <> groups, names}
 
-def relation_name(+name: String, names: Set) -> M.Checked(Unit):
-  do M.Checked<Unit>:
+def reserve_relation_checked(+name: String, found: Set & Bool) -> M.Checked(Set):
+  (next_names, exists) = found
+  do M.Checked<Set>:
     valid_name(name)
     require(Bool.not(String.starts_with(name, "sqlite_")), "SQLite internal relation name: " ++ name)
-    require(Bool.not(Pair.snd(Set, Bool, Set.has(names, name))), "duplicate table or index: " ++ name)
+    require(Bool.not(exists), "duplicate table or index: " ++ name)
+    return Set.add(next_names, name)
+
+def reserve_relation(+name: String, names: Set) -> M.Checked(Set):
+  reserve_relation_checked(name, Set.has(names, name))
 
 # Named primary/unique constraints create PostgreSQL indexes in the relation
 # namespace. Other constraint names remain local to their table.
-def constraint_relation(+name: String, +kind: String, +names: Set) -> M.Checked(Set):
-  next = Bool.pick(Unit -> M.Checked(Set), String.eq(kind, "primary") || String.eq(kind, "unique"),
-    _ => do M.Checked<Set>:
-      relation_name(name, names)
-      return Set.add(names, name),
-    _ => Done{names})
-  next(Unit{})
+def constraint_relation(name: String, kind: String, names: Set) -> M.Checked(Set):
+  match kind:
+    case "primary": reserve_relation(name, names)
+    case "unique": reserve_relation(name, names)
+    case _: Done{names}
 
 def constraint_relations(ts: L.Tokens, names: Set) -> M.Checked(Set):
   match ts:
@@ -559,21 +640,28 @@ def constraint_relations(ts: L.Tokens, names: Set) -> M.Checked(Set):
     case _ <> rest: constraint_relations(rest, names)
 
 def create_table(+name: String, rest: L.Tokens, catalog: Catalog) -> M.Checked(Catalog):
-  Catalog{tables, refs, +names} = catalog
+  Catalog{tables, refs, names} = catalog
   do M.Checked<Catalog>:
-    relation_name(name, names)
+    with_table : Set <- reserve_relation(name, names)
     +body : L.Tokens <- parenthesized(List.reverse(&2, String, rest))
     groups : L.Groups <- L.balanced_chunks(body, ",")
     build : Build <- columns(groups, Build{Nil{}, Nil{}, Nil{}, Nil{}, Nil{}, Nil{}, Nil{}, Nil{}, Nil{}}, False{})
-    relations : Set <- constraint_relations(body, Set.add(names, name))
+    relations : Set <- constraint_relations(body, with_table)
     finish_table(name, build, Catalog{tables, refs, relations})
+
+def valid_index_dir(ts: L.Tokens) -> Bool:
+  match ts:
+    case Nil{}: True{}
+    case ["asc"]: True{}
+    case ["desc"]: True{}
+    case _: False{}
 
 def index_columns(xs: L.Groups, +fields: M.Fields, +seen: L.Tokens) -> M.Checked(L.Tokens):
   match xs:
     case Nil{}: Done{List.reverse(&2, String, seen)}
-    case (+name <> +rest) <> tail:
+    case (+name <> rest) <> tail:
       do M.Checked<L.Tokens>:
-        require(List.is_empty(&2, String, rest) || Nat.is_eq(List.length(&2, String, rest), 1n) && (contains(rest, "asc") || contains(rest, "desc")), "expected column [ASC | DESC] in index")
+        require(valid_index_dir(rest), "expected column [ASC | DESC] in index")
         require(Bool.not(contains(seen, name)), "duplicate index column: " ++ name)
         field : M.Field <- lookup(fields, name)
         index_columns(tail, fields, name <> seen)
@@ -582,25 +670,26 @@ def index_columns(xs: L.Groups, +fields: M.Fields, +seen: L.Tokens) -> M.Checked
 def add_unique_key(tables: M.Schema, +target: String, +cols: L.Tokens) -> M.Schema:
   match tables:
     case Nil{}: Nil{}
-    case M.Table{+name, fs, defaults, +keys} <> tail:
-      next = Bool.pick(L.Groups, String.eq(name, target), cols <> keys, keys)
+    case M.Table{+name, fs, defaults, keys} <> tail:
+      next = cons_if(L.Tokens, String.eq(name, target), cols, keys)
       M.Table{name, fs, defaults, next} <> add_unique_key(tail, target, cols)
 
-def index_done(name: String, +target: String, cols: L.Tokens, unique: Bool, catalog: Catalog) -> Catalog:
-  Catalog{+tables, refs, names} = catalog
-  Catalog{Bool.pick(M.Schema, unique, add_unique_key(tables, target, cols), tables), refs, Set.add(names, name)}
+def index_tables(unique: Bool, tables: M.Schema, target: String, cols: L.Tokens) -> M.Schema:
+  match unique:
+    case True{}: add_unique_key(tables, target, cols)
+    case False{}: tables
 
-def create_index(ts: L.Tokens, unique: Bool, +catalog: Catalog) -> M.Checked(Catalog):
+def create_index(ts: L.Tokens, unique: Bool, catalog: Catalog) -> M.Checked(Catalog):
   match ts:
-    case +name <> "on" <> +target <> "(" <> rest:
-      Catalog{tables, _, names} = catalog
+    case name <> "on" <> +target <> "(" <> rest:
+      Catalog{+tables, refs, names} = catalog
       do M.Checked<Catalog>:
-        relation_name(name, names)
+        next_names : Set <- reserve_relation(name, names)
         +fields : M.Fields <- find_table(tables, target)
         body : L.Tokens <- parenthesized(List.reverse(&2, String, rest))
         groups : L.Groups <- L.balanced_chunks(body, ",")
         cols : L.Tokens <- index_columns(groups, fields, Nil{})
-        return index_done(name, target, cols, unique, catalog)
+        return Catalog{index_tables(unique, tables, target, cols), refs, next_names}
     case _: Fail{"expected CREATE [UNIQUE] INDEX name ON table (columns)"}
 
 def optional_exists(ts: L.Tokens) -> M.Checked(L.Tokens):
@@ -652,11 +741,14 @@ def same_columns(a: L.Tokens, +b: L.Tokens) -> Bool:
     case Nil{}: True{}
     case h <> t: contains(b, h) && same_columns(t, b)
 
-def contains_key(keys: L.Groups, +cols: L.Tokens) -> Bool:
+def contains_key_go(keys: L.Groups, +cols: L.Tokens, +n: Nat) -> Bool:
   match keys:
     case Nil{}: False{}
     case +key <> rest:
-      (Nat.is_eq(List.length(&2, String, key), List.length(&2, String, cols)) && same_columns(key, cols)) || contains_key(rest, cols)
+      (Nat.is_eq(List.length(&2, String, key), n) && same_columns(key, cols)) || contains_key_go(rest, cols, n)
+
+def contains_key(keys: L.Groups, +cols: L.Tokens) -> Bool:
+  contains_key_go(keys, cols, List.length(&2, String, cols))
 
 def compatible_fields(a: M.Field, b: M.Field) -> M.Checked(Unit):
   M.Field{an, ak, _} = a

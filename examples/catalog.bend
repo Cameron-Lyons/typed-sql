@@ -5,7 +5,7 @@ import ./queries.bend as Q
 def display(rows: List<&2, Q.Row_find_book>) -> IO(Unit):
   match rows:
     case Nil{}: IO.print("No matching book.")
-    case Q.Row_find_book{title, author, printed} <> rest:
+    case Q.Row_find_book{title, author, printed} <> _:
       do IO<Unit>:
         IO.print(title ++ " by " ++ Maybe.default(&2, String, author, "unknown"))
         IO.print("In print: " ++ Bool.show(printed))
