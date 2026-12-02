@@ -130,15 +130,14 @@ def read_kind(kind: U32, stmt: U32, index: U32) -> SqlIO(Cell):
     case _:
       IO.pure(Result<&1, &1, U32 & String, Cell>, Fail{(20, "unexpected SQLite storage class in a typed result")})
 
-def read_row(remaining: Nat, +stmt: U32, +index: U32) -> SqlIO(Row):
+def read_row_go(remaining: Nat, +stmt: U32, +index: U32, acc: Row) -> SqlIO(Row):
   match remaining:
-    case 0n: SqlIO.pure(Row, Nil{})
+    case 0n: SqlIO.pure(Row, List.reverse(&2, Cell, acc))
     case 1n+tail:
       do SqlIO<Row>:
         kind : U32 <- S.stmt.column.kind(stmt, index)
         cell : Cell <- read_kind(kind, stmt, index)
-        rest : Row <- read_row(tail, stmt, (index + 1 : U32))
-        return cell <> rest
+        read_row_go(tail, stmt, (index + 1 : U32), cell <> acc)
 
 type Output is Data:
   Read{width: Nat}
@@ -154,26 +153,38 @@ def check_width(ready: Bool, output: Output, stmt: U32) -> SqlIO(Unit):
         return expect_range(U32, result, "unexpected SQLite result column count")
     case _ _: SqlIO.pure(Unit, Unit{})
 
-def read_rows(fuel: Nat, row_ready: Bool, +stmt: U32, output: Output, rows: Rows) -> SqlIO(Rows):
-  match fuel row_ready output:
-    case _ False{} _: SqlIO.pure(Rows, List.reverse(&2, Row, rows))
-    case 0n True{} _: IO.pure(Result<&1, &1, U32 & String, Rows>, Fail{(18, "too many result rows")})
-    case 1n+remaining True{} Discard{}:
+def discard_rows(outer: Nat, inner: Nat, row_ready: Bool, +stmt: U32) -> SqlIO(Rows):
+  match outer inner row_ready:
+    case _ _ False{}: SqlIO.pure(Rows, Nil{})
+    case 0n 0n True{}: IO.pure(Result<&1, &1, U32 & String, Rows>, Fail{(18, "too many result rows")})
+    case 1n+o 0n True{}: discard_rows(o, 65536n, True{}, stmt)
+    case o 1n+i True{}:
       do SqlIO<Rows>:
         ready : Bool <- S.stmt.step(stmt)
-        read_rows(remaining, ready, stmt, Discard{}, rows)
-    case 1n+remaining True{} Read{+width}:
+        discard_rows(o, i, ready, stmt)
+
+def read_rows(outer: Nat, inner: Nat, row_ready: Bool, +stmt: U32, +width: Nat, rows: Rows) -> SqlIO(Rows):
+  match outer inner row_ready:
+    case _ _ False{}: SqlIO.pure(Rows, List.reverse(&2, Row, rows))
+    case 0n 0n True{}: IO.pure(Result<&1, &1, U32 & String, Rows>, Fail{(18, "too many result rows")})
+    case 1n+o 0n True{}: read_rows(o, 65536n, True{}, stmt, width, rows)
+    case o 1n+i True{}:
       do SqlIO<Rows>:
-        row : Row <- read_row(width, stmt, 0)
+        row : Row <- read_row_go(width, stmt, 0, Nil{})
         ready : Bool <- S.stmt.step(stmt)
-        read_rows(remaining, ready, stmt, Read{width}, row <> rows)
+        read_rows(o, i, ready, stmt, width, row <> rows)
+
+def drain_rows(output: Output, ready: Bool, stmt: U32) -> SqlIO(Rows):
+  match output:
+    case Discard{}: discard_rows(65535n, 65536n, ready, stmt)
+    case Read{width}: read_rows(65535n, 65536n, ready, stmt, width, Nil{})
 
 def execute_stmt(+stmt: U32, params: Row, +output: Output) -> SqlIO(Rows):
   do SqlIO<Rows>:
     bind_params(params, stmt, 1)
     +ready : Bool <- S.stmt.step(stmt)
     check_width(ready, output, stmt)
-    read_rows(Nat.mul(65536n, 65536n), ready, stmt, output, Nil{})
+    drain_rows(output, ready, stmt)
 
 def sqlite_finished(r: Result<&1, &1, U32 & String, Rows>, finalized: Result<&1, &1, U32 & String, Unit>, db: U32) -> Outcome<Rows>:
   match r finalized:
@@ -195,20 +206,26 @@ def pg_param(cell: Cell) -> Maybe<&1, Bytes.Bytes>:
     case None{}: None{}
     case Some{s}: Some{Enc.utf8.encode(s)}
 
-def pg_params(params: Row) -> List<&1, Maybe<&1, Bytes.Bytes>>:
+def pg_params_go(params: Row, acc: List<&1, Maybe<&1, Bytes.Bytes>>) -> List<&1, Maybe<&1, Bytes.Bytes>>:
   match params:
-    case Nil{}: Nil{}
-    case cell <> rest: pg_param(cell) <> pg_params(rest)
+    case Nil{}: List.reverse(&1, Maybe<&1, Bytes.Bytes>, acc)
+    case cell <> rest: pg_params_go(rest, pg_param(cell) <> acc)
+
+def pg_params(params: Row) -> List<&1, Maybe<&1, Bytes.Bytes>>:
+  pg_params_go(params, Nil{})
 
 def pg_cell(cell: Maybe<&1, Bytes.Bytes>) -> Cell:
   match cell:
     case None{}: None{}
     case Some{bytes}: Some{Enc.utf8.decode(bytes)}
 
-def pg_row(cells: List<&1, Maybe<&1, Bytes.Bytes>>) -> Row:
+def pg_row_go(cells: List<&1, Maybe<&1, Bytes.Bytes>>, acc: Row) -> Row:
   match cells:
-    case Nil{}: Nil{}
-    case cell <> rest: pg_cell(cell) <> pg_row(rest)
+    case Nil{}: List.reverse(&2, Cell, acc)
+    case cell <> rest: pg_row_go(rest, pg_cell(cell) <> acc)
+
+def pg_row(cells: List<&1, Maybe<&1, Bytes.Bytes>>) -> Row:
+  pg_row_go(cells, Nil{})
 
 def pg_rows(rows: List<&1, List<&1, Maybe<&1, Bytes.Bytes>>>, acc: Rows) -> Rows:
   match rows:

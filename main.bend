@@ -30,26 +30,26 @@ def load_queries(~A: Data, ~collect: A -> String -> C.Plan -> A,
     ddl : String <- F.read(schema)
     tables : M.Schema <- F.checked(M.Schema, schema, C.schema(ddl))
     +names : F.Strings <- F.sql_files(dir)
-    F.checked(Unit, dir, S.require(Bool.not(List.is_empty(&2, String, names)), "no .sql query files"))
+    F.checked(Unit, dir, M.require(Bool.not(List.is_empty(&2, String, names)), "no .sql query files"))
     read_queries(~A, ~collect, names, dir, tables, initial)
 
-def count_query(n: Nat, name: String, plan: C.Plan) -> Nat:
-  Succ{n}
+def count_query(n: U32, name: String, plan: C.Plan) -> U32:
+  U32.inc(n)
 
 def collect_query(acc: Queries, name: String, plan: C.Plan) -> Queries:
   C.checked(name, plan) <> acc
 
 def check_cmd(schema: String, dir: String) -> IO(Unit):
   do IO<Unit>:
-    count : Nat <- load_queries(~Nat, ~count_query, schema, dir, 0n)
-    IO.print("Checked " ++ Nat.show(count) ++ " queries.")
+    count : U32 <- load_queries(~U32, ~count_query, schema, dir, 0)
+    IO.print("Checked " ++ U32.show(count) ++ " queries.")
 
 def generated(+out: String, contents: String, verify: Bool) -> IO(Unit):
   match verify:
     case True{}:
       do IO<Unit>:
         existing : String <- F.read(out)
-        F.checked(Unit, out, S.require(String.eq(existing, contents), "generated module is out of date; regenerate it"))
+        F.checked(Unit, out, M.require(String.eq(existing, contents), "generated module is out of date; regenerate it"))
         IO.print("Verified " ++ out)
     case False{}:
       do IO<Unit>:
@@ -58,7 +58,7 @@ def generated(+out: String, contents: String, verify: Bool) -> IO(Unit):
 
 def generate_cmd(schema: String, dir: String, +out: String, library: IO(String), verify: Bool) -> IO(Unit):
   do IO<Unit>:
-    F.checked(Unit, out, S.require(F.valid_output(out), "expected an importable .bend output filename"))
+    F.checked(Unit, out, M.require(F.valid_output(out), "expected an importable .bend output filename"))
     reversed : Queries <- load_queries(~Queries, ~collect_query, schema, dir, Nil{})
     qs : Queries = List.reverse(&2, M.Query, reversed)
     lib : String <- library
@@ -119,11 +119,15 @@ def ssl_mode(mode: String) -> M.Checked(Bool):
     case "disable": Done{False{}}
     case _: Fail{"expected verify-full or disable"}
 
+def tcp_port_range(ok: Bool, n: U32) -> M.Checked(U32):
+  match ok:
+    case True{}: Done{n}
+    case False{}: Fail{"expected a TCP port from 1 to 65535"}
+
 def tcp_port(parsed: Maybe<&2, U32>) -> M.Checked(U32):
   match parsed:
-    case Some{+n}: Bool.pick(M.Checked(U32), U32.is_gt(n, 0) && U32.is_le(n, 65535),
-      Done{n}, Fail{"expected a TCP port from 1 to 65535"})
-    case None{}: Fail{"expected a TCP port from 1 to 65535"}
+    case Some{+n}: tcp_port_range(U32.is_gt(n, 0) && U32.is_le(n, 65535), n)
+    case None{}: tcp_port_range(False{}, 0)
 
 def pg_open() -> IO(Result<&1, &1, String, R.Db>):
   do IO<Result<&1, &1, String, R.Db>>:
@@ -183,11 +187,15 @@ def migrate_args(args: List<String>) -> IO(Unit):
 
 # Classify the command before matching its arguments. Deep, overlapping
 # string/list patterns otherwise expand the compiler's decision tree.
-def command_kind(+command: String) -> U32:
-  Bool.pick(U32, String.eq(command, "--help") || String.eq(command, "-h") || String.eq(command, "help"), 1,
-    Bool.pick(U32, String.eq(command, "check"), 2,
-      Bool.pick(U32, String.eq(command, "generate"), 3,
-        Bool.pick(U32, String.eq(command, "migrate"), 4, 0))))
+def command_kind(command: String) -> U32:
+  match command:
+    case "--help": 1
+    case "-h": 1
+    case "help": 1
+    case "check": 2
+    case "generate": 3
+    case "migrate": 4
+    case _: 0
 
 def command_args(program: String, kind: U32, args: List<String>) -> IO(Unit):
   match kind:

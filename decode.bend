@@ -10,8 +10,13 @@ def write_int(value: I64) -> String:
 
 # Reuse the text codec: Bend 2.0.40's native backend exceeds its arity limit
 # when specializing the dependency's bit-level I64.is_neg implementation.
+def is_nonnegative_str(s: String) -> Bool:
+  match s:
+    case SCon{Chr{45}, _}: False{}
+    case _: True{}
+
 def nonnegative(value: I64) -> Bool:
-  Bool.not(String.starts_with(Int.I64.show(value), "-"))
+  is_nonnegative_str(Int.I64.show(value))
 
 def write_text(value: String) -> String:
   value
@@ -53,13 +58,15 @@ def required(-A: Data, parse: String -> Checked(A), name: String, cell: R.Cell) 
     case None{}: Fail{name ++ ": unexpected NULL"}
     case Some{s}: named(A, name, parse(s))
 
+def named_some(-A: Data, name: String, result: Checked(A)) -> Checked(Maybe<&2, A>):
+  match result:
+    case Fail{err}: Fail{name ++ ": " ++ err}
+    case Done{x}: Done{Some{x}}
+
 def nullable(-A: Data, parse: String -> Checked(A), name: String, cell: R.Cell) -> Checked(Maybe<&2, A>):
   match cell:
     case None{}: Done{None{}}
-    case Some{s}:
-      do Result<&2, &2, String, Maybe<&2, A>>:
-        x : A <- named(A, name, parse(s))
-        return Some{x}
+    case Some{s}: named_some(A, name, parse(s))
 
 def prepend(-A: Data, result: Checked(A), acc: List<&2, A>) -> Checked(List<&2, A>):
   match result:

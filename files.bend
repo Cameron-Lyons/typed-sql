@@ -18,24 +18,48 @@ def result(-A: Type, path: String, r: Result<&1, &1, U32 & String, A>) -> IO(A):
 
 # Reject malformed bytes before the UTF-8 decoder can replace them. The
 # migration journal must distinguish a literal U+FFFD from an invalid file.
+def strict_multi(valid: Bool, byte: U32, out: String) -> M.Checked(Enc.Utf8):
+  match valid:
+    case True{}: Done{Enc.utf8.lead(byte, out, False{})}
+    case False{}: Fail{"invalid UTF-8"}
+
+def strict_lead(ascii: Bool, +byte: U32, out: String) -> M.Checked(Enc.Utf8):
+  match ascii:
+    case True{}: Done{Enc.Utf8{0, 128, 191, 0, SCon{Chr{byte}, out}}}
+    case False{}: strict_multi(U32.is_ge(byte, 194) && U32.is_le(byte, 244), byte, out)
+
+def strict_cont(valid: Bool, need: U32, cp: U32, byte: U32, out: String) -> M.Checked(Enc.Utf8):
+  match valid:
+    case True{}: Done{Enc.utf8.cont.in(need, cp, byte, out, True{})}
+    case False{}: Fail{"invalid UTF-8"}
+
 def strict_byte(state: Enc.Utf8, +byte: U32) -> M.Checked(Enc.Utf8):
   match state:
-    case Enc.Utf8{0, _, _, _, out}:
-      +ascii = U32.is_lt(byte, 128)
-      valid = ascii || (U32.is_ge(byte, 194) && U32.is_le(byte, 244))
-      Bool.pick(M.Checked(Enc.Utf8), valid, Done{Enc.utf8.lead(byte, out, ascii)}, Fail{"invalid UTF-8"})
+    case Enc.Utf8{0, _, _, _, out}: strict_lead(U32.is_lt(byte, 128), byte, out)
     case Enc.Utf8{need, lo, hi, cp, out}:
-      valid = U32.is_ge(byte, lo) && U32.is_le(byte, hi)
-      Bool.pick(M.Checked(Enc.Utf8), valid, Done{Enc.utf8.cont.in(need, cp, byte, out, True{})}, Fail{"invalid UTF-8"})
+      strict_cont(U32.is_ge(byte, lo) && U32.is_le(byte, hi), need, cp, byte, out)
 
-def strict_bytes(bytes: List<&2, U32>, expected: Nat, state: Enc.Utf8) -> M.Checked(Enc.Utf8):
-  match bytes expected state:
-    case Nil{} 0n st: Done{st}
-    case byte <> rest 1n+left st:
-      do M.Checked<Enc.Utf8>:
-        next : Enc.Utf8 <- strict_byte(st, byte)
-        strict_bytes(rest, left, next)
-    case _ _ _: Fail{"incomplete file read"}
+def strict_step(state: M.Checked(Enc.Utf8), empty: Bool, byte: U32) -> M.Checked(Enc.Utf8):
+  match state:
+    case Fail{msg}: Fail{msg}
+    case Done{st}:
+      match empty:
+        case True{}: Fail{"incomplete file read"}
+        case False{}: strict_byte(st, byte)
+
+def strict_eof(state: M.Checked(Enc.Utf8), done: Bool) -> M.Checked(Enc.Utf8):
+  match state:
+    case Fail{msg}: Fail{msg}
+    case Done{st}:
+      match done:
+        case True{}: Done{st}
+        case False{}: Fail{"incomplete file read"}
+
+def strict_bytes_go(bytes: List<&2, U32>, +expected: U32, state: M.Checked(Enc.Utf8)) -> M.Checked(Enc.Utf8):
+  match bytes:
+    case Nil{}: strict_eof(state, U32.is_zero(expected))
+    case byte <> rest:
+      strict_bytes_go(rest, (expected - 1 : U32), strict_step(state, U32.is_zero(expected), byte))
 
 def strict_finish(state: Enc.Utf8) -> M.Checked(String):
   match state:
@@ -44,7 +68,7 @@ def strict_finish(state: Enc.Utf8) -> M.Checked(String):
 
 def strict_text(bytes: List<&2, U32>, expected: Nat, state: Enc.Utf8) -> M.Checked(String):
   do M.Checked<String>:
-    decoded : Enc.Utf8 <- strict_bytes(bytes, expected, state)
+    decoded : Enc.Utf8 <- strict_bytes_go(bytes, U32.from_nat(expected), Done{state})
     strict_finish(decoded)
 
 type Reading is Data:
@@ -56,7 +80,7 @@ def read_chunk(data: Result<&1, &1, U32 & String, List<&2, U32>>, +size: U32,
     case Fail{(_, why)}: Fail{why}
     case Done{bytes}:
       do M.Checked<Reading>:
-        decoded : Enc.Utf8 <- strict_bytes(bytes, U32.to_nat(size), state)
+        decoded : Enc.Utf8 <- strict_bytes_go(bytes, size, Done{state})
         return Reading{(remaining - size : U32), decoded}
 
 def read_chunk_pair(pair: File & Result<&1, &1, U32 & String, List<&2, U32>>,
@@ -121,13 +145,18 @@ def regular_file(+path: String) -> IO(Bool):
     info : Fs.Info <- result(Fs.Info, path, metadata)
     return is_regular(info)
 
-def regular_entries(names: Strings, +dir: String, +acc: Strings) -> IO(Strings):
+def cons_if_str(ok: Bool, head: String, tail: Strings) -> Strings:
+  match ok:
+    case True{}: head <> tail
+    case False{}: tail
+
+def regular_entries(names: Strings, +dir: String, acc: Strings) -> IO(Strings):
   match names:
     case Nil{}: IO.pure(Strings, List.reverse(&2, String, acc))
     case +name <> rest:
       do IO<Strings>:
         regular : Bool <- regular_file(Fs.path.join(dir, name))
-        regular_entries(rest, dir, Bool.pick(Strings, regular, name <> acc, acc))
+        regular_entries(rest, dir, cons_if_str(regular, name, acc))
 
 def sql_files(+dir: String) -> IO(Strings):
   do IO<Strings>:
@@ -162,8 +191,11 @@ def replace(+out: String, contents: String) -> IO(Unit):
     moved : Result<&1, &1, U32 & String, Unit> <- Fs.rename(tmp, out)
     write_result(tmp, out, moved)
 
+def drop_suffix(s: String, n: Nat) -> String:
+  String.reverse(String.drop(String.reverse(s), n))
+
 def stem(name: String) -> String:
-  String.reverse(String.drop(String.reverse(name), 4n))
+  drop_suffix(name, 4n)
 
 def segments(path: String) -> Strings:
   List.filter(~String, ~(s => Bool.not(String.is_empty(s))), String.split(path, '/'))
@@ -171,12 +203,12 @@ def segments(path: String) -> Strings:
 def relative(from: Strings, to: Strings) -> Strings:
   match from to:
     case Nil{} rest: rest
-    case a <> xs Nil{}: List.replicate(String, Succ{List.length(&2, String, xs)}, "..")
+    case _ <> xs Nil{}: List.replicate(String, Succ{List.length(&2, String, xs)}, "..")
     case a <> +xs +b <> +ys:
-      tail = Bool.pick(Unit -> Strings, String.eq(a, b),
+      next = Bool.pick(Unit -> Strings, String.eq(a, b),
         _ => relative(xs, ys),
         _ => List.append(&2, String, List.replicate(String, Succ{List.length(&2, String, xs)}, ".."), b <> ys))
-      tail(Unit{})
+      next(Unit{})
 
 def name_tail(s: String) -> Bool:
   match s:
@@ -191,7 +223,7 @@ def module_name(s: String) -> Bool:
 
 def valid_output(+path: String) -> Bool:
   name = Fs.path.file_name(path)
-  String.ends_with(path, ".bend") && module_name(String.reverse(String.drop(String.reverse(name), 5n)))
+  String.ends_with(path, ".bend") && module_name(drop_suffix(name, 5n))
 
 def import_component(component: String) -> Bool:
   +name = component
@@ -202,8 +234,10 @@ def import_prefix(here: String, there: String) -> M.Checked(String):
   +rel = String.join(parts, "/")
   start = Bool.pick(String, String.eq(rel, "..") || String.starts_with(rel, "../"), "", "./")
   prefix = Bool.pick(String, String.is_empty(rel), "./", start ++ rel ++ "/")
-  Bool.pick(M.Checked(String), List.all(~&2, ~String, ~import_component, parts), Done{prefix},
-    Fail{"path to runtime contains a directory name unsupported by Bend imports"})
+  do M.Checked<String>:
+    M.require(List.all(~&2, ~String, ~import_component, parts),
+      "path to runtime contains a directory name unsupported by Bend imports")
+    return prefix
 
 # Keep symlinks and ".." intact until the operating system resolves the directory.
 def output_parent(reversed: String) -> String:
@@ -214,7 +248,7 @@ def output_parent(reversed: String) -> String:
 
 def path_output(path: String, response: U32 & (String & String)) -> IO(String):
   match response:
-    case (0, (out, _)): IO.pure(String, String.reverse(String.drop(String.reverse(out), 1n)))
+    case (0, (out, _)): IO.pure(String, drop_suffix(out, 1n))
     case (_, (_, err)): IO.die(String, 1, path ++ ": could not resolve path " ++ String.trim_end(err))
 
 def canonical(+path: String) -> IO(String):
@@ -272,7 +306,7 @@ def check_library_file(+dir: String, +name: String) -> IO(Unit):
   do IO<Unit>:
     +path : String = Fs.path.join(dir, name)
     regular : Bool <- regular_file(path)
-    checked(Unit, path, Bool.pick(M.Checked(Unit), regular, Done{Unit{}}, Fail{"expected a library file"}))
+    checked(Unit, path, M.require(regular, "expected a library file"))
 
 def library_prefix(+out: String, lib: String) -> IO(String):
   do IO<String>:
@@ -280,7 +314,7 @@ def library_prefix(+out: String, lib: String) -> IO(String):
     +there : String <- resolve(lib, False{})
     +name : String = Fs.path.file_name(out)
     overlaps : Bool = String.eq(here, there) && (String.eq(name, "runtime.bend") || String.eq(name, "decode.bend"))
-    checked(Unit, out, Bool.pick(M.Checked(Unit), overlaps, Fail{"output would replace its own runtime or decoder"}, Done{Unit{}}))
+    checked(Unit, out, M.require(Bool.not(overlaps), "output would replace its own runtime or decoder"))
     check_library_file(there, "runtime.bend")
     check_library_file(there, "decode.bend")
     checked(String, out, import_prefix(here, there))

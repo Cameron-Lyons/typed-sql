@@ -7,22 +7,26 @@ def Tokens() -> Data:
 def Groups() -> Data:
   List<&2, Tokens>
 
-def letter(+c: Char) -> Bool:
-  Char.is_alpha(c) || Char.is_eq(c, Chr{95})
+def letter_code(+code: U32) -> Bool:
+  (U32.is_ge(code, 97) && U32.is_le(code, 122))
+    || (U32.is_ge(code, 65) && U32.is_le(code, 90))
+    || U32.is_eq(code, 95)
 
-def word_char(+c: Char) -> Bool:
-  letter(c) || Char.is_digit(c)
+def word_code(+code: U32) -> Bool:
+  (U32.is_ge(code, 97) && U32.is_le(code, 122))
+    || (U32.is_ge(code, 48) && U32.is_le(code, 57))
+    || (U32.is_ge(code, 65) && U32.is_le(code, 90))
+    || U32.is_eq(code, 95)
 
-def identifier_tail(s: String, remaining: Nat) -> Bool:
-  match s remaining:
-    case SNil{} _: True{}
-    case SCon{_, _} 0n: False{}
-    case SCon{c, t} 1n+n: word_char(c) && identifier_tail(t, n)
+def identifier_tail(s: String, +remaining: U32) -> Bool:
+  match s:
+    case SNil{}: True{}
+    case SCon{Chr{code}, t}: U32.is_ne(remaining, 0) && word_code(code) && identifier_tail(t, (remaining - 1 : U32))
 
 def identifier(s: String) -> Bool:
   match s:
     case SNil{}: False{}
-    case SCon{c, t}: letter(c) && identifier_tail(t, 62n)
+    case SCon{Chr{code}, t}: letter_code(code) && identifier_tail(t, 62)
 
 def digits(s: String) -> Bool:
   match s:
@@ -43,189 +47,221 @@ def integer_literal(+s: String, negative: Bool) -> Bool:
 def flush(buf: String, acc: Tokens) -> Tokens:
   match buf:
     case SNil{}: acc
-    case SCon{c, t}: String.reverse(SCon{c, t}) <> acc
+    case SCon{c, t}: String.reverse.go(t, SCon{c, ""}) <> acc
 
-type Mode is Data:
-  Normal{word: String}
-  Literal{reversed: String}
-  LiteralQuote{reversed: String}
-  Pending{first: Char}
-  LineComment{}
-  LineCR{}
-  BlockComment{}
-  BlockSlash{}
-  BlockStar{}
+type Scan is Data:
+  Normal{word: String, tokens: Tokens}
+  Literal{reversed: String, tokens: Tokens}
+  LiteralQuote{reversed: String, tokens: Tokens}
+  Pending{first: Char, tokens: Tokens}
+  LineComment{tokens: Tokens}
+  LineCR{tokens: Tokens}
+  BlockComment{tokens: Tokens}
+  BlockSlash{tokens: Tokens}
+  BlockStar{tokens: Tokens}
+  ScanErr{msg: String}
 
-def ordinary_tokens(c: Char, buf: String, acc: Tokens, space: Bool, part: Bool) -> Tokens:
-  match space part:
-    case True{} _: flush(buf, acc)
-    case _ True{}: acc
-    case _ _: SCon{c, ""} <> flush(buf, acc)
+def normal_rare(code: U32, c: Char, buf: String, acc: Tokens) -> Scan:
+  match code:
+    case 58: Normal{":", flush(buf, acc)}
+    case 95: Normal{SCon{c, buf}, acc}
+    case 10: Normal{"", flush(buf, acc)}
+    case 9: Normal{"", flush(buf, acc)}
+    case 13: Normal{"", flush(buf, acc)}
+    case 11: Normal{"", flush(buf, acc)}
+    case 12: Normal{"", flush(buf, acc)}
+    case 39: Literal{"'", flush(buf, acc)}
+    case 45: Pending{c, flush(buf, acc)}
+    case 47: Pending{c, flush(buf, acc)}
+    case 60: Pending{c, flush(buf, acc)}
+    case 62: Pending{c, flush(buf, acc)}
+    case 33: Pending{c, flush(buf, acc)}
+    case _: Normal{"", SCon{c, ""} <> flush(buf, acc)}
 
-type ScanState is Data:
-  ScanState{mode: Mode, tokens: Tokens}
+def normal_upper(upper: Bool, code: U32, c: Char, buf: String, acc: Tokens) -> Scan:
+  match upper:
+    case True{}: Normal{SCon{Chr{(code + 32 : U32)}, buf}, acc}
+    case False{}: normal_rare(code, c, buf, acc)
 
-def normal_kind(+c: Char) -> Nat:
-  pending = Char.is_eq(c, '-') || Char.is_eq(c, '/') || Char.is_eq(c, '<') || Char.is_eq(c, '>') || Char.is_eq(c, '!')
-  Bool.pick(Nat, Char.is_eq(c, Chr{39}), 1n,
-    Bool.pick(Nat, Char.is_eq(c, ':'), 2n, Bool.pick(Nat, pending, 3n, 0n)))
+def normal_space(space: Bool, +code: U32, c: Char, buf: String, acc: Tokens) -> Scan:
+  match space:
+    case True{}: Normal{"", flush(buf, acc)}
+    case False{}: normal_upper(U32.is_ge(code, 65) && U32.is_le(code, 90), code, c, buf, acc)
 
-def normal_case(kind: Nat, +c: Char, +buf: String, acc: Tokens) -> M.Checked(ScanState):
-  match kind:
-    case 1n: Done{ScanState{Literal{"'"}, flush(buf, acc)}}
-    case 2n: Done{ScanState{Normal{":"}, flush(buf, acc)}}
-    case 3n: Done{ScanState{Pending{c}, flush(buf, acc)}}
-    case _:
-      +part = word_char(c)
-      next = Bool.pick(String, part, SCon{Char.to_lower(c), buf}, "")
-      Done{ScanState{Normal{next}, ordinary_tokens(c, buf, acc, Char.is_space(c), part)}}
+def normal_word(ok: Bool, +code: U32, c: Char, buf: String, acc: Tokens) -> Scan:
+  match ok:
+    case True{}: Normal{SCon{c, buf}, acc}
+    case False{}: normal_space(U32.is_eq(code, 32), code, c, buf, acc)
 
-def normal_char(+c: Char, buf: String, acc: Tokens) -> M.Checked(ScanState):
-  normal_case(normal_kind(c), c, buf, acc)
+def normal_code(+code: U32, c: Char, buf: String, acc: Tokens) -> Scan:
+  low = (U32.is_ge(code, 97) && U32.is_le(code, 122)) || (U32.is_ge(code, 48) && U32.is_le(code, 57))
+  normal_word(low, code, c, buf, acc)
 
-def pending_case(kind: Nat, first: Char, c: Char, acc: Tokens) -> M.Checked(ScanState):
-  match kind:
-    case 1n: Done{ScanState{LineComment{}, acc}}
-    case 2n: Done{ScanState{BlockComment{}, acc}}
-    case 3n: Done{ScanState{Normal{""}, SCon{first, SCon{c, ""}} <> acc}}
-    case _: normal_char(c, "", SCon{first, ""} <> acc)
+def pending_comment(matched: Bool, line: Bool, first: Char, code: U32, c: Char, acc: Tokens) -> Scan:
+  match matched:
+    case True{}:
+      match line:
+        case True{}: LineComment{acc}
+        case False{}: BlockComment{acc}
+    case False{}: normal_code(code, c, "", SCon{first, ""} <> acc)
 
-def pending_char(+first: Char, +c: Char, acc: Tokens) -> M.Checked(ScanState):
-  line = Char.is_eq(first, '-') && Char.is_eq(c, '-')
-  block = Char.is_eq(first, '/') && Char.is_eq(c, '*')
-  pair = (Char.is_eq(first, '<') && (Char.is_eq(c, '=') || Char.is_eq(c, '>'))) || ((Char.is_eq(first, '>') || Char.is_eq(first, '!')) && Char.is_eq(c, '='))
-  kind = Bool.pick(Nat, line, 1n, Bool.pick(Nat, block, 2n, Bool.pick(Nat, pair, 3n, 0n)))
-  pending_case(kind, first, c, acc)
+def pending_pair(matched: Bool, first: Char, code: U32, +c: Char, acc: Tokens) -> Scan:
+  match matched:
+    case True{}: Normal{"", SCon{first, SCon{c, ""}} <> acc}
+    case False{}: normal_code(code, c, "", SCon{first, ""} <> acc)
 
-def literal_case(kind: Nat, c: Char, buf: String, acc: Tokens) -> M.Checked(ScanState):
-  match kind:
-    case 1n: Done{ScanState{LiteralQuote{SCon{c, buf}}, acc}}
-    case 2n: Fail{"backslashes in string literals are not supported; use a parameter"}
-    case _: Done{ScanState{Literal{SCon{c, buf}}, acc}}
+def pending_code(fcode: U32, first: Char, +code: U32, c: Char, acc: Tokens) -> Scan:
+  match fcode:
+    case 45: pending_comment(U32.is_eq(code, 45), True{}, first, code, c, acc)
+    case 47: pending_comment(U32.is_eq(code, 42), False{}, first, code, c, acc)
+    case 60: pending_pair(U32.is_eq(code, 61) || U32.is_eq(code, 62), first, code, c, acc)
+    case _: pending_pair(U32.is_eq(code, 61), first, code, c, acc)
 
-def literal_char(+c: Char, buf: String, acc: Tokens) -> M.Checked(ScanState):
-  kind = Bool.pick(Nat, Char.is_eq(c, Chr{39}), 1n, Bool.pick(Nat, Char.is_eq(c, Chr{92}), 2n, 0n))
-  literal_case(kind, c, buf, acc)
+def pending_char(+first: Char, code: U32, c: Char, acc: Tokens) -> Scan:
+  pending_code(Char.to_u32(first), first, code, c, acc)
 
-def literal_quote(doubled: Bool, c: Char, buf: String, acc: Tokens) -> M.Checked(ScanState):
+def literal_code(code: U32, c: Char, buf: String, acc: Tokens) -> Scan:
+  match code:
+    case 39: LiteralQuote{SCon{c, buf}, acc}
+    case 92: ScanErr{"backslashes in string literals are not supported; use a parameter"}
+    case _: Literal{SCon{c, buf}, acc}
+
+def literal_quote(doubled: Bool, code: U32, c: Char, buf: String, acc: Tokens) -> Scan:
   match doubled:
-    case True{}: Done{ScanState{Literal{SCon{c, buf}}, acc}}
-    case False{}: normal_char(c, "", String.reverse(buf) <> acc)
+    case True{}: Literal{SCon{c, buf}, acc}
+    case False{}: normal_code(code, c, "", String.reverse(buf) <> acc)
 
-def line_char(+c: Char, acc: Tokens) -> M.Checked(ScanState):
-  mode = Bool.pick(Mode, Char.is_eq(c, Chr{10}), Normal{""},
-    Bool.pick(Mode, Char.is_eq(c, Chr{13}), LineCR{}, LineComment{}))
-  Done{ScanState{mode, acc}}
+def line_code(code: U32, acc: Tokens) -> Scan:
+  match code:
+    case 10: Normal{"", acc}
+    case 13: LineCR{acc}
+    case _: LineComment{acc}
 
-def line_cr(newline: Bool, acc: Tokens) -> M.Checked(ScanState):
+def line_cr(newline: Bool, acc: Tokens) -> Scan:
   match newline:
-    case True{}: Done{ScanState{Normal{""}, acc}}
-    case False{}: Fail{"use LF or CRLF to end a SQL line comment"}
+    case True{}: Normal{"", acc}
+    case False{}: ScanErr{"use LF or CRLF to end a SQL line comment"}
 
-def block_char(+c: Char, acc: Tokens) -> M.Checked(ScanState):
-  mode = Bool.pick(Mode, Char.is_eq(c, '*'), BlockStar{},
-    Bool.pick(Mode, Char.is_eq(c, '/'), BlockSlash{}, BlockComment{}))
-  Done{ScanState{mode, acc}}
+def block_code(code: U32, acc: Tokens) -> Scan:
+  match code:
+    case 42: BlockStar{acc}
+    case 47: BlockSlash{acc}
+    case _: BlockComment{acc}
 
-def block_slash(nested: Bool, c: Char, acc: Tokens) -> M.Checked(ScanState):
+def block_slash(nested: Bool, code: U32, acc: Tokens) -> Scan:
   match nested:
-    case True{}: Fail{"nested block comments are not portable"}
-    case False{}: block_char(c, acc)
+    case True{}: ScanErr{"nested block comments are not portable"}
+    case False{}: block_code(code, acc)
 
-def block_star(closed: Bool, c: Char, acc: Tokens) -> M.Checked(ScanState):
+def block_star(closed: Bool, code: U32, acc: Tokens) -> Scan:
   match closed:
-    case True{}: Done{ScanState{Normal{""}, acc}}
-    case False{}: block_char(c, acc)
+    case True{}: Normal{"", acc}
+    case False{}: block_code(code, acc)
 
 # Carry one pending character in the state instead of matching nested source
 # strings against all modes. Every step consumes exactly one source character.
-def scan_step(mode: Mode, +c: Char, acc: Tokens) -> M.Checked(ScanState):
-  match mode:
-    case Normal{buf}: normal_char(c, buf, acc)
-    case Pending{first}: pending_char(first, c, acc)
-    case Literal{buf}: literal_char(c, buf, acc)
-    case LiteralQuote{buf}: literal_quote(Char.is_eq(c, Chr{39}), c, buf, acc)
-    case LineComment{}: line_char(c, acc)
-    case LineCR{}: line_cr(Char.is_eq(c, Chr{10}), acc)
-    case BlockComment{}: block_char(c, acc)
-    case BlockSlash{}: block_slash(Char.is_eq(c, '*'), c, acc)
-    case BlockStar{}: block_star(Char.is_eq(c, '/'), c, acc)
+def scan_step(state: Scan, +code: U32, c: Char) -> Scan:
+  match state:
+    case Normal{buf, acc}: normal_code(code, c, buf, acc)
+    case Pending{first, acc}: pending_char(first, code, c, acc)
+    case Literal{buf, acc}: literal_code(code, c, buf, acc)
+    case LiteralQuote{buf, acc}: literal_quote(U32.is_eq(code, 39), code, c, buf, acc)
+    case LineComment{acc}: line_code(code, acc)
+    case LineCR{acc}: line_cr(U32.is_eq(code, 10), acc)
+    case BlockComment{acc}: block_code(code, acc)
+    case BlockSlash{acc}: block_slash(U32.is_eq(code, 42), code, acc)
+    case BlockStar{acc}: block_star(U32.is_eq(code, 47), code, acc)
+    case ScanErr{msg}: ScanErr{msg}
 
-def scan_nonzero(nul: Bool, c: Char, state: ScanState) -> M.Checked(ScanState):
-  match nul:
-    case True{}: Fail{"NUL in SQL"}
-    case False{}:
-      ScanState{mode, acc} = state
-      scan_step(mode, c, acc)
-
-def scan_finish(mode: Mode, acc: Tokens) -> M.Checked(Tokens):
-  match mode:
-    case Normal{buf}: Done{List.reverse(&2, String, flush(buf, acc))}
-    case Pending{first}: Done{List.reverse(&2, String, SCon{first, ""} <> acc)}
-    case LiteralQuote{buf}: Done{List.reverse(&2, String, String.reverse(buf) <> acc)}
-    case Literal{_}: Fail{"unterminated string literal"}
-    case LineComment{}: Done{List.reverse(&2, String, acc)}
-    case LineCR{}: Fail{"use LF or CRLF to end a SQL line comment"}
+def scan_finish_rev(state: Scan) -> M.Checked(Tokens):
+  match state:
+    case Normal{buf, acc}: Done{flush(buf, acc)}
+    case Pending{first, acc}: Done{SCon{first, ""} <> acc}
+    case LiteralQuote{buf, acc}: Done{String.reverse(buf) <> acc}
+    case Literal{_, _}: Fail{"unterminated string literal"}
+    case LineComment{acc}: Done{acc}
+    case LineCR{_}: Fail{"use LF or CRLF to end a SQL line comment"}
+    case ScanErr{msg}: Fail{msg}
     case _: Fail{"unterminated block comment"}
 
-def scan_done(state: ScanState) -> M.Checked(Tokens):
-  ScanState{mode, acc} = state
-  scan_finish(mode, acc)
-
-def scan_chars(s: String, state: ScanState) -> M.Checked(Tokens):
+def scan_chars_rev(s: String, state: Scan) -> M.Checked(Tokens):
   match s:
-    case SNil{}: scan_done(state)
-    case SCon{+c, tail}:
-      do M.Checked<Tokens>:
-        next : ScanState <- scan_nonzero(Char.is_eq(c, Chr{0}), c, state)
-        scan_chars(tail, next)
+    case SNil{}: scan_finish_rev(state)
+    case SCon{Chr{0}, _}:
+      match state:
+        case ScanErr{msg}: Fail{msg}
+        case _: Fail{"NUL in SQL"}
+    case SCon{Chr{+code}, tail}:
+      scan_chars_rev(tail, scan_step(state, code, Chr{code}))
 
-def scan(s: String, mode: Mode, acc: Tokens) -> M.Checked(Tokens):
-  scan_chars(s, ScanState{mode, acc})
+def tokenize_rev(sql: String) -> M.Checked(Tokens):
+  scan_chars_rev(M.strip_bom(sql), Normal{"", Nil{}})
+
+def reverse_tokens(r: M.Checked(Tokens)) -> M.Checked(Tokens):
+  match r:
+    case Fail{msg}: Fail{msg}
+    case Done{ts}: Done{List.reverse(&2, String, ts)}
 
 def tokenize(sql: String) -> M.Checked(Tokens):
-  match sql:
-    case SCon{Chr{65279}, t}: scan(t, Normal{""}, Nil{})
-    case _: scan(sql, Normal{""}, Nil{})
+  reverse_tokens(tokenize_rev(sql))
 
 type Split is Data:
   Split{before: Tokens, after: Tokens, found: Bool}
 
-def split_at(ts: Tokens, +sep: String, +acc: Tokens) -> Split:
-  match ts:
-    case Nil{}: Split{List.reverse(&2, String, acc), Nil{}, False{}}
-    case +h <> +t:
-      next = Bool.pick(Unit -> Split, String.eq(h, sep),
-        _ => Split{List.reverse(&2, String, acc), t, True{}},
-        _ => split_at(t, sep, h <> acc))
-      next(Unit{})
+def keep_before(hit: Bool, h: String, acc: Tokens) -> Tokens:
+  match hit:
+    case True{}: acc
+    case False{}: h <> acc
 
-def groups(ts: Tokens, +sep: String, +acc: Tokens, +parts: Groups) -> Groups:
+def split_at_go(ts: Tokens, +sep: String, acc: Tokens, found: Bool) -> Split:
+  match ts found:
+    case rest True{}: Split{List.reverse(&2, String, acc), rest, True{}}
+    case Nil{} False{}: Split{List.reverse(&2, String, acc), Nil{}, False{}}
+    case +h <> t False{}:
+      +hit = String.eq(h, sep)
+      split_at_go(t, sep, keep_before(hit, h, acc), hit)
+
+def split_at(ts: Tokens, sep: String, acc: Tokens) -> Split:
+  split_at_go(ts, sep, acc, False{})
+
+def groups_step(hit: Bool, h: String, acc: Tokens, parts: Groups) -> Tokens & Groups:
+  match hit:
+    case True{}: (Nil{}, List.reverse(&2, String, acc) <> parts)
+    case False{}: (h <> acc, parts)
+
+def groups_go(ts: Tokens, +sep: String, state: Tokens & Groups) -> Groups:
   match ts:
-    case Nil{}: List.reverse(&2, Tokens, List.reverse(&2, String, acc) <> parts)
-    case +h <> +t:
-      next = Bool.pick(Unit -> Groups, String.eq(h, sep),
-        _ => groups(t, sep, Nil{}, List.reverse(&2, String, acc) <> parts),
-        _ => groups(t, sep, h <> acc, parts))
-      next(Unit{})
+    case Nil{}:
+      (acc, parts) = state
+      List.reverse(&2, Tokens, List.reverse(&2, String, acc) <> parts)
+    case +h <> t:
+      (acc, parts) = state
+      groups_go(t, sep, groups_step(String.eq(h, sep), h, acc, parts))
 
 def chunks(ts: Tokens, sep: String) -> Groups:
-  groups(ts, sep, Nil{}, Nil{})
+  groups_go(ts, sep, (Nil{}, Nil{}))
 
 # Split only at the current nesting level, rejecting unmatched parentheses.
 # Literal tokens are opaque, so punctuation inside a string is never a delimiter.
-def balanced_groups(ts: Tokens, +sep: String, depth: Nat, +acc: Tokens, +parts: Groups) -> M.Checked(Groups):
+def balanced_go(ts: Tokens, +sep: String, depth: Nat, state: Tokens & Groups) -> M.Checked(Groups):
   match ts depth:
-    case Nil{} 0n: Done{List.reverse(&2, Tokens, List.reverse(&2, String, acc) <> parts)}
+    case Nil{} 0n:
+      (acc, parts) = state
+      Done{List.reverse(&2, Tokens, List.reverse(&2, String, acc) <> parts)}
     case Nil{} _: Fail{"unclosed parenthesis"}
-    case "(" <> t n: balanced_groups(t, sep, 1n+n, "(" <> acc, parts)
+    case "(" <> t n:
+      (acc, parts) = state
+      balanced_go(t, sep, 1n+n, ("(" <> acc, parts))
     case ")" <> _ 0n: Fail{"unexpected closing parenthesis"}
-    case ")" <> t 1n+n: balanced_groups(t, sep, n, ")" <> acc, parts)
-    case +h <> +t +n:
-      next = Bool.pick(Unit -> M.Checked(Groups), Nat.is_eq(n, 0n) && String.eq(h, sep),
-        _ => balanced_groups(t, sep, n, Nil{}, List.reverse(&2, String, acc) <> parts),
-        _ => balanced_groups(t, sep, n, h <> acc, parts))
-      next(Unit{})
+    case ")" <> t 1n+n:
+      (acc, parts) = state
+      balanced_go(t, sep, n, (")" <> acc, parts))
+    case +h <> t 0n:
+      (acc, parts) = state
+      balanced_go(t, sep, 0n, groups_step(String.eq(h, sep), h, acc, parts))
+    case h <> t 1n+n:
+      (acc, parts) = state
+      balanced_go(t, sep, 1n+n, (h <> acc, parts))
 
 def balanced_chunks(ts: Tokens, sep: String) -> M.Checked(Groups):
-  balanced_groups(ts, sep, 0n, Nil{}, Nil{})
+  balanced_go(ts, sep, 0n, (Nil{}, Nil{}))
