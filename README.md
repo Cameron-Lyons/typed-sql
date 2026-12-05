@@ -2,7 +2,7 @@
 
 Turn a directory of SQL queries into typed Bend functions for SQLite and PostgreSQL. The checker reads a SQL schema offline. The migration runner applies numbered SQL files to a live database.
 
-The checker, generator, CLI, runtime adapters and migration runner are written in Bend 2. The adapters use bend-kit's prepared-statement drivers. SQLite needs the system SQLite library. PostgreSQL uses bend-kit's client over TCP. Tested with Bend 2.0.40. [bend-kit](https://github.com/paymog/bend-kit)
+The checker, generator, CLI, runtime adapters and migration runner are written in Bend 2. The adapters use bend-kit's prepared-statement drivers. SQLite needs system `libsqlite3` (SQLite >= 3.35.0, required for `RETURNING` and `NULLS FIRST`/`NULLS LAST`). PostgreSQL uses bend-kit's client over TCP or TLS (no Unix domain sockets). Tested with Bend 2.0.40. [bend-kit](https://github.com/paymog/bend-kit)
 
 ## Try it with SQLite
 
@@ -16,7 +16,7 @@ bend main.bend -o typed-sql
 bend examples/catalog.bend catalog.db "Invisible Cities"
 ```
 
-The example prints the book's title, author and print status. Running the migration command again reports `Applied 0 migrations.` You can also invoke any CLI command directly with `bend main.bend`.
+The example prints the book's title, author and print status. Running the migration command again reports `Applied 0 migrations.` Check the installed CLI version with `./typed-sql --version` (or `-V`), and print usage with `./typed-sql --help` (or `-h` / `help`). You can also invoke any CLI command directly with `bend main.bend`; pass `--` before CLI flags so Bend forwards them (for example `bend main.bend -- generate --check examples/migrations/001_books.sql examples/queries examples/queries.bend .` or `bend main.bend -- --version`).
 
 ## Write a query
 
@@ -36,7 +36,40 @@ def q_find_book(db: R.Db, p_title: String) -> IO(R.Outcome<List<&2, Row_find_boo
   # Generated implementation in examples/queries.bend
 ```
 
-A successful call returns `R.Good{db, value}`. Pass the returned session to the next call or close it with `R.close`. A database or decoding error returns `R.Bad{db, message}`. A lost PostgreSQL connection returns `R.Disconnected{message}`. See the complete [Bend caller](examples/catalog.bend).
+A successful call returns `R.Good{db, value}`. Pass the returned session to the next call or close it with `R.close`. A database or decoding error returns `R.Bad{db, message}`. A lost PostgreSQL connection returns `R.Disconnected{message}`. See the complete [SQLite Bend caller](examples/catalog.bend).
+
+To open a SQLite connection with a busy timeout (in milliseconds, up to 2147483647), call `R.open_sqlite_with_timeout(path, 5000)` or configure an open session with `R.sqlite_busy_timeout(db, 5000)`.
+
+To connect to PostgreSQL without importing `bend-kit-postgres` directly, use `R.open_postgres_config` with `R.PgConfig` (or `R.pg_config` for TLS + 10 s defaults, or `R.open_postgres_params`):
+
+```bend
+import Base
+import ./runtime.bend as R
+import ./examples/queries.bend as Q
+
+def fetched(res: R.Outcome<List<&2, Q.Row_find_book>>) -> IO(Unit):
+  match res:
+    case R.Good{db, _}: R.close(db)
+    case R.Bad{db, msg}:
+      do IO<Unit>:
+        R.close(db)
+        IO.die(Unit, 1, msg)
+    case R.Disconnected{msg}: IO.die(Unit, 1, msg)
+
+def opened(r: Result<&1, &1, String, R.Db>) -> IO(Unit):
+  match r:
+    case Fail{why}: IO.die(Unit, 1, why)
+    case Done{db}:
+      do IO<Unit>:
+        res : R.Outcome<List<&2, Q.Row_find_book>> <- Q.q_find_book(db, "Invisible Cities")
+        fetched(res)
+
+def run_pg() -> IO(Unit):
+  do IO<Unit>:
+    cfg : R.PgConfig = R.PgConfig{"localhost", 5432, True{}, "app", "secret", "catalog", 10000}
+    r : Result<&1, &1, String, R.Db> <- R.open_postgres_config(cfg)
+    opened(r)
+```
 
 | SQL column | Generated Bend value |
 | --- | --- |
@@ -49,19 +82,24 @@ Use `BIGINT` for the full signed 64-bit range on both databases. PostgreSQL enfo
 
 ### Checked SQL
 
-- Supply a schema snapshot containing `CREATE TABLE` statements. The checker understands column and table `PRIMARY KEY`/`UNIQUE` constraints, named constraints, `NULL`/`NOT NULL`, typed literal `DEFAULT` values, foreign keys with explicit referenced columns and referential actions, and `CREATE [UNIQUE] INDEX` on columns. Foreign keys must reference compatible primary or unique keys; forward references in the snapshot are allowed. Put explicit `NOT NULL` on primary keys other than SQLite's special `INTEGER PRIMARY KEY`. When an `ALTER TABLE` migration changes a column, update the snapshot used for generation.
+- Supply a schema snapshot containing `CREATE TABLE` statements. Put all column definitions before table constraints inside `CREATE TABLE`. The checker understands column and table `PRIMARY KEY`/`UNIQUE` constraints, named constraints, `NULL`/`NOT NULL`, typed literal `DEFAULT` values, foreign keys with explicit referenced columns and referential actions, and `CREATE [UNIQUE] INDEX` on columns. Foreign keys must reference compatible primary or unique keys; `CREATE UNIQUE INDEX` targets must use default/`ASC` ordering (a `DESC` unique index is valid standalone but rejected as a foreign key target, matching PostgreSQL). Forward references in the snapshot are allowed. Put explicit `NOT NULL` on primary keys other than SQLite's special `INTEGER PRIMARY KEY`. When an `ALTER TABLE` migration changes a column, update the snapshot used for generation.
 - Use single-table `SELECT`, `INSERT INTO … (columns) VALUES (values), …` or `INSERT INTO … DEFAULT VALUES`, `UPDATE … SET`, or `DELETE FROM`. Projections accept column names, `AS` aliases, and `*`. `SELECT DISTINCT` is supported; its `ORDER BY` columns must also be projected. Inserts can omit nullable columns and columns with defaults. Writes can include `RETURNING`. A query with result columns returns a list of typed rows, and a write without result columns returns `Unit`.
 - A `WHERE` clause accepts typed comparisons between columns, literals, or named parameters; `IS [NOT] NULL`; `[NOT] IN` lists; `[NOT] BETWEEN`; and text `[NOT] LIKE` with optional single-character `ESCAPE`. Combine predicates with `AND`, `OR`, `NOT`, and parentheses using SQL precedence. Literal `NULL` comparisons and literal `NULL` entries in `IN` lists are rejected; use `IS NULL` explicitly. `LIKE` retains engine semantics: SQLite normally ignores ASCII case, while PostgreSQL is case-sensitive; PostgreSQL also treats backslash as an implicit escape. Use an explicit `ESCAPE` when patterns require portable escaping. Repeated parameter names share a binding. Incompatible types, missing required insert columns, unknown names, ambiguous output names, and unsupported SQL fail the check. Joins, aggregates, subqueries, and dialect-specific expressions are outside the checked grammar.
 - A `SELECT` can sort by one or more columns or output aliases and take a page, for example `SELECT id AS book_id, title FROM books ORDER BY title ASC, book_id DESC LIMIT 20 OFFSET 40`. An output alias takes precedence over a source column of the same name. Both engines sort integers numerically and put NULLs last for ascending order and first for descending order. Use `NULLS FIRST` or `NULLS LAST` to choose explicitly. `LIMIT` and its optional `OFFSET` accept nonnegative integer literals up to 9223372036854775807 or named parameters. Page parameters become required `D.I64` arguments, and generated functions reject negative bounds before executing SQL.
-- Use ASCII unquoted identifiers of up to 63 characters. Query filenames follow the same identifier shape. SQL identifiers and parameter names fold to lowercase. Use single quotes with doubled apostrophes for SQL strings. Parameters can carry arbitrary supported text without literal escaping.
+- Use ASCII unquoted identifiers of up to 63 characters. Query filenames follow the same identifier shape. SQL identifiers and parameter names fold to lowercase. Use single quotes with doubled apostrophes for SQL strings. Backslashes inside query string literals are rejected for SQLite/PostgreSQL portability; pass values containing backslashes via a parameter instead. Parameters can carry arbitrary supported text without literal escaping.
 
-Generation checks the SQL files and library paths before replacing the output module. The CLI searches `PATH` in Bend and passes literal arguments to `/usr/bin/realpath` and `/usr/bin/test` for path resolution and executable checks, including symlinks. It does not evaluate shell code. Input is read in 64 KiB chunks with strict UTF-8 validation across chunk boundaries. By default it looks for `runtime.bend` and `decode.bend` beside the executable. If you install the binary separately, pass the library directory as the last argument. Generated imports are relative to the output file. Choose a Bend module filename such as `generated.bend`. Each name in its import path must begin with an ASCII letter or underscore and may also contain digits and hyphens.
+Generation checks the SQL files and library paths before replacing the output module. For local library imports, the CLI checks path existence with `stat`, searches `PATH` in Bend, and passes literal arguments to `realpath` and `test` resolved from `PATH` (including symlinks, without invoking a shell). Input is read in 64 KiB chunks with strict UTF-8 validation across chunk boundaries. By default it looks for `runtime.bend` and `decode.bend` beside the executable. If you install the binary separately, pass the library directory as the last argument, or pass `--package` to emit BendHub package imports instead of relative paths. Choose a Bend module filename such as `generated.bend`. In local `LIB_DIR` mode, each name in the relative import path must begin with an ASCII letter or underscore and may also contain digits and hyphens; `--package` mode lifts that filesystem path restriction.
 
 ```sh
 typed-sql generate schema.sql queries generated.bend /path/to/typed-sql
 # Fail if the checked-in generated module is stale; never rewrite it.
 typed-sql generate --check schema.sql queries generated.bend /path/to/typed-sql
+# Emit portable BendHub package imports (BendHub uses 4-part versions like 0.1.0.0, or 0x<hex>).
+typed-sql generate --package typed-sql@0.1.0.0 schema.sql queries generated.bend
+typed-sql generate --check --package typed-sql@0.1.0.0 schema.sql queries generated.bend
 ```
+
+`package.bend` at the repository root imports all library modules (`runtime.bend`, `decode.bend`, `migrations.bend`, `scripts.bend`, etc.) as the entry point for BendHub publishing (`bend package.bend --publish typed-sql@0.1.0.0`; note BendHub requires four-part versions such as `0.1.0.0`, while Git tags and `--version` use `v0.1.0` / `0.1.0`).
 
 ## Compose transactions
 
@@ -86,7 +124,7 @@ PGHOST=localhost PGPORT=5432 PGUSER=app PGDATABASE=catalog \
   ./typed-sql migrate postgres examples/migrations
 ```
 
-The PostgreSQL command reads `PGPASSWORD` when authentication requires it. It defaults to `localhost:5432`, user `postgres`, database matching the user, and `PGSSLMODE=verify-full`. Use `PGSSLMODE=disable` for a local server configured for plaintext.
+The PostgreSQL command connects over TCP or TLS (Unix domain sockets are not supported) and reads `PGPASSWORD` when authentication requires it. Supported authentication methods are `trust`, cleartext password, and `SCRAM-SHA-256` (`md5` is refused by `bend-kit-postgres`). It defaults to `localhost:5432`, user `postgres`, database matching the user, `PGSSLMODE=verify-full` (no silent fallback to plaintext), and a 10 s connect/read deadline. Use `PGSSLMODE=disable` for a local server configured for plaintext. Override the connect/read timeout with `PGCONNECT_TIMEOUT` (seconds, `0` to `4294967`) or `TYPED_SQL_PG_TIMEOUT_MS` (milliseconds, takes precedence, `0` disables deadlines). Empty migration directories are rejected before opening the database.
 
 The runner takes a SQLite write lock or a PostgreSQL transaction-level advisory lock before inspecting history. It compares each applied filename and its full UTF-8 source with the journal in `_bend_migrations`. Duplicate versions, renamed or edited files, missing history, and inserting a version before an applied migration all produce errors. Keep the journal table reserved for the runner.
 
@@ -109,7 +147,7 @@ bend tests/integration.bend
 sh tests/cli.sh
 ```
 
-To exercise PostgreSQL on a local instance configured for passwordless access, run `bend tests/runtime.bend PORT USER DATABASE` and `bend tests/migrations.bend PORT USER DATABASE`. The runtime, migration, and integration suites use session-local test tables. Run `bend tests/integration.bend PORT USER DATABASE` for the generated caller suite. Its checked-in module is regenerated with `bend main.bend generate tests/fixtures/schema.sql tests/fixtures/queries tests/fixtures/generated.bend .`.
+To exercise PostgreSQL on a local instance configured for passwordless access, run `bend tests/runtime.bend PORT USER DATABASE` and `bend tests/migrations.bend PORT USER DATABASE`. The runtime, migration, and integration suites use session-local test tables. Run `bend tests/integration.bend PORT USER DATABASE` for the generated caller suite. Its checked-in module is regenerated with `bend main.bend generate tests/fixtures/schema.sql tests/fixtures/queries tests/fixtures/generated.bend .` and verified with `bend main.bend -- generate --check tests/fixtures/schema.sql tests/fixtures/queries tests/fixtures/generated.bend .`.
 
 Bend 2.0.40 can report `an arity over 247` when native compilation specializes large inline calls or closures involving several `I64` values. Keep such calls in small top-level session helpers and pass runtime values; the integration suite demonstrates this with multi-row inserts and pagination. The generated function signatures stay the same.
 

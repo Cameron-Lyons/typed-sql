@@ -93,6 +93,26 @@ def q_distinct_stock(db: R.Db) -> IO(R.Outcome<List<&2, Row_distinct_stock>>):
       [], 2)
     return D.select(~Row_distinct_stock, ~decode_distinct_stock, "distinct_stock", result)
 
+type Row_find_escaped_note is Data:
+  Row_find_escaped_note{col_id: D.I64, col_note: Maybe<&2, String>}
+
+def decode_find_escaped_note(row: R.Row) -> D.Checked(Row_find_escaped_note):
+  match row:
+    case raw_id <> raw_note <> Nil{}:
+      do Result<&2, &2, String, Row_find_escaped_note>:
+        col_id : D.I64 <- D.required(D.I64, D.read_int, "id", raw_id)
+        col_note : Maybe<&2, String> <- D.nullable(String, D.read_text, "note", raw_note)
+        return Row_find_escaped_note{col_id, col_note}
+    case _: Fail{"unexpected result row width"}
+
+def q_find_escaped_note(db: R.Db, p_pattern: Maybe<&2, String>) -> IO(R.Outcome<List<&2, Row_find_escaped_note>>):
+  do IO<R.Outcome<List<&2, Row_find_escaped_note>>>:
+    result : R.Outcome<R.Rows> <- R.run(db,
+      "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\" from integration_items where note like ?1 escape '~' order by \"integration_items\".\"id\" asc nulls last",
+      "select \"id\" AS \"id\", \"note\" AS \"note\" from integration_items where note like $1 escape '~' order by \"integration_items\".\"id\" asc nulls last",
+      [Maybe.map(&2, String, String, D.write_text, p_pattern)], 2)
+    return D.select(~Row_find_escaped_note, ~decode_find_escaped_note, "find_escaped_note", result)
+
 type Row_find_note is Data:
   Row_find_note{col_id: D.I64, col_note: Maybe<&2, String>}
 
@@ -152,6 +172,46 @@ def q_mixed_width(db: R.Db, p_shared: D.I64) -> IO(R.Outcome<List<&2, Row_mixed_
       "select \"id\" AS \"id\", \"small_id\" AS \"small_id\" from integration_items where small_id = $1::bigint or id = $1::bigint order by \"integration_items\".\"id\" asc nulls last",
       [Some{D.write_int(p_shared)}], 2)
     return D.select(~Row_mixed_width, ~decode_mixed_width, "mixed_width", result)
+
+type Row_notes_nulls_first is Data:
+  Row_notes_nulls_first{col_id: D.I64, col_note: Maybe<&2, String>}
+
+def decode_notes_nulls_first(row: R.Row) -> D.Checked(Row_notes_nulls_first):
+  match row:
+    case raw_id <> raw_note <> Nil{}:
+      do Result<&2, &2, String, Row_notes_nulls_first>:
+        col_id : D.I64 <- D.required(D.I64, D.read_int, "id", raw_id)
+        col_note : Maybe<&2, String> <- D.nullable(String, D.read_text, "note", raw_note)
+        return Row_notes_nulls_first{col_id, col_note}
+    case _: Fail{"unexpected result row width"}
+
+def q_notes_nulls_first(db: R.Db) -> IO(R.Outcome<List<&2, Row_notes_nulls_first>>):
+  do IO<R.Outcome<List<&2, Row_notes_nulls_first>>>:
+    result : R.Outcome<R.Rows> <- R.run(db,
+      "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\" from integration_items order by \"integration_items\".\"note\" asc nulls first, \"integration_items\".\"id\" asc nulls last",
+      "select \"id\" AS \"id\", \"note\" AS \"note\" from integration_items order by \"integration_items\".\"note\" asc nulls first, \"integration_items\".\"id\" asc nulls last",
+      [], 2)
+    return D.select(~Row_notes_nulls_first, ~decode_notes_nulls_first, "notes_nulls_first", result)
+
+type Row_notes_nulls_last is Data:
+  Row_notes_nulls_last{col_id: D.I64, col_note: Maybe<&2, String>}
+
+def decode_notes_nulls_last(row: R.Row) -> D.Checked(Row_notes_nulls_last):
+  match row:
+    case raw_id <> raw_note <> Nil{}:
+      do Result<&2, &2, String, Row_notes_nulls_last>:
+        col_id : D.I64 <- D.required(D.I64, D.read_int, "id", raw_id)
+        col_note : Maybe<&2, String> <- D.nullable(String, D.read_text, "note", raw_note)
+        return Row_notes_nulls_last{col_id, col_note}
+    case _: Fail{"unexpected result row width"}
+
+def q_notes_nulls_last(db: R.Db) -> IO(R.Outcome<List<&2, Row_notes_nulls_last>>):
+  do IO<R.Outcome<List<&2, Row_notes_nulls_last>>>:
+    result : R.Outcome<R.Rows> <- R.run(db,
+      "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\" from integration_items order by \"integration_items\".\"note\" desc nulls last, \"integration_items\".\"id\" asc nulls last",
+      "select \"id\" AS \"id\", \"note\" AS \"note\" from integration_items order by \"integration_items\".\"note\" desc nulls last, \"integration_items\".\"id\" asc nulls last",
+      [], 2)
+    return D.select(~Row_notes_nulls_last, ~decode_notes_nulls_last, "notes_nulls_last", result)
 
 type Row_page_items is Data:
   Row_page_items{col_id: D.I64, col_title: String, col_note: Maybe<&2, String>, col_enabled: Bool}

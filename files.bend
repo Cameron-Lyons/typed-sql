@@ -229,6 +229,72 @@ def import_component(component: String) -> Bool:
   +name = component
   String.eq(name, "..") || module_name(name)
 
+def lower_letter(+c: Char) -> Bool:
+  +code = Char.to_u32(c)
+  U32.is_ge(code, 97) && U32.is_le(code, 122)
+
+def lower_hex(+c: Char) -> Bool:
+  +code = Char.to_u32(c)
+  (U32.is_ge(code, 48) && U32.is_le(code, 57)) || (U32.is_ge(code, 97) && U32.is_le(code, 102))
+
+def all_lower_hex(s: String) -> Bool:
+  match s:
+    case SNil{}: True{}
+    case SCon{c, rest}: lower_hex(c) && all_lower_hex(rest)
+
+def package_hash(s: String) -> Bool:
+  match s:
+    case SCon{'0', SCon{'x', SCon{c, rest}}}: lower_hex(c) && all_lower_hex(rest)
+    case _: False{}
+
+def package_name_char(+c: Char) -> Bool:
+  +code = Char.to_u32(c)
+  (U32.is_ge(code, 97) && U32.is_le(code, 122))
+    || (U32.is_ge(code, 48) && U32.is_le(code, 57))
+    || U32.is_eq(code, 45)
+
+def package_name_tail(s: String, +remaining: U32) -> Bool:
+  match s:
+    case SNil{}: True{}
+    case SCon{c, rest}: U32.is_ne(remaining, 0) && package_name_char(c) && package_name_tail(rest, (remaining - 1 : U32))
+
+def package_name(s: String) -> Bool:
+  match s:
+    case SNil{}: False{}
+    case SCon{c, rest}: lower_letter(c) && package_name_tail(rest, 63)
+
+def all_digits(s: String) -> Bool:
+  match s:
+    case SNil{}: True{}
+    case SCon{c, rest}: Char.is_digit(c) && all_digits(rest)
+
+def version_part(s: String) -> Bool:
+  match s:
+    case SNil{}: False{}
+    case SCon{Chr{48}, SNil{}}: True{}
+    case SCon{Chr{48}, SCon{_, _}}: False{}
+    case SCon{c, rest}: Char.is_digit(c) && all_digits(rest)
+
+def version_parts(parts: Strings) -> Bool:
+  match parts:
+    case [a, b, c, d]: version_part(a) && version_part(b) && version_part(c) && version_part(d)
+    case _: False{}
+
+def package_parts(parts: Strings) -> Bool:
+  match parts:
+    case [name, ver]: package_name(name) && version_parts(String.split(ver, '.'))
+    case _: False{}
+
+# Matches Bend 2.0.40's package import grammar: <name>@<a>.<b>.<c>.<d> or 0x<lowercase-hex>.
+def valid_package(+pkg: String) -> Bool:
+  package_hash(pkg) || package_parts(String.split(pkg, '@'))
+
+def package_prefix(+pkg: String) -> M.Checked(String):
+  do M.Checked<String>:
+    M.require(valid_package(pkg),
+      "expected a BendHub package (<name>@<a>.<b>.<c>.<d> or 0x<lowercase-hex>)")
+    return pkg ++ "/"
+
 def import_prefix(here: String, there: String) -> M.Checked(String):
   +parts = relative(segments(here), segments(there))
   +rel = String.join(parts, "/")
@@ -251,9 +317,12 @@ def path_output(path: String, response: U32 & (String & String)) -> IO(String):
     case (0, (out, _)): IO.pure(String, drop_suffix(out, 1n))
     case (_, (_, err)): IO.die(String, 1, path ++ ": could not resolve path " ++ String.trim_end(err))
 
+# Verify existence via stat first so realpath needs no GNU-only -e flag.
 def canonical(+path: String) -> IO(String):
   do IO<String>:
-    r : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("/usr/bin/realpath", ["-e", "--", path], "", 65536, 10000)
+    meta : Result<&1, &1, U32 & String, Fs.Info> <- Fs.stat(path)
+    _ : Fs.Info <- result(Fs.Info, path, meta)
+    r : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("realpath", ["--", path], "", 65536, 10000)
     response : U32 & (String & String) <- result(U32 & (String & String), path, r)
     path_output(path, response)
 
@@ -265,7 +334,7 @@ def executable_info(info: Result<&1, &1, U32 & String, Fs.Info>, +path: String) 
   match info:
     case Done{Fs.Info{Fs.Regular{}, _, _}}:
       do IO<Bool>:
-        r : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("/usr/bin/test", ["-x", path], "", 65536, 10000)
+        r : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("test", ["-x", path], "", 65536, 10000)
         response : U32 & (String & String) <- result(U32 & (String & String), path, r)
         return executable_status(response)
     case _: IO.pure(Bool, False{})

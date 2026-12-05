@@ -40,7 +40,10 @@ def main() -> IO(Unit):
     defaults : L.Tokens <- unwrap(L.Tokens, S.default_columns(schema, "books"))
     ensure(String.eq(String.join(defaults, ","), "id,active,title,memo"), "default columns are missing or reordered")
     refs : M.Schema <- unwrap(M.Schema, S.parse("CREATE TABLE children (id INTEGER PRIMARY KEY, parent BIGINT REFERENCES parents(id) ON DELETE CASCADE ON UPDATE NO ACTION, code TEXT NOT NULL, tenant BIGINT NOT NULL, CONSTRAINT parent_code FOREIGN KEY (code, tenant) REFERENCES parents(code, tenant)); CREATE TABLE parents (id BIGINT NOT NULL PRIMARY KEY, tenant BIGINT NOT NULL, code TEXT NOT NULL, UNIQUE (tenant, code));"))
-    indexed : M.Schema <- unwrap(M.Schema, S.parse("CREATE TABLE parent (code TEXT NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS parent_code ON parent (code DESC); CREATE TABLE child (code TEXT REFERENCES parent (code) ON DELETE SET NULL ON UPDATE RESTRICT);"))
+    indexed_asc : M.Schema <- unwrap(M.Schema, S.parse("CREATE TABLE parent (code TEXT NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS parent_code ON parent (code ASC); CREATE TABLE child (code TEXT REFERENCES parent (code) ON DELETE SET NULL ON UPDATE RESTRICT);"))
+    indexed_default : M.Schema <- unwrap(M.Schema, S.parse("CREATE TABLE parent (code TEXT NOT NULL); CREATE UNIQUE INDEX parent_code ON parent (code); CREATE TABLE child (code TEXT REFERENCES parent (code));"))
+    indexed_pair : M.Schema <- unwrap(M.Schema, S.parse("CREATE TABLE parent (a INTEGER NOT NULL, b TEXT NOT NULL); CREATE UNIQUE INDEX parent_ab ON parent (a ASC, b); CREATE TABLE child (a INTEGER, b TEXT, FOREIGN KEY (a, b) REFERENCES parent (a, b));"))
+    desc_standalone : M.Schema <- unwrap(M.Schema, S.parse("CREATE TABLE parent (code TEXT NOT NULL); CREATE UNIQUE INDEX parent_code ON parent (code DESC);"))
     self : M.Schema <- unwrap(M.Schema, S.parse("CREATE TABLE nodes (id INTEGER CONSTRAINT nodes_pk PRIMARY KEY, parent INTEGER CONSTRAINT nodes_parent REFERENCES nodes(id), label TEXT CONSTRAINT nodes_label UNIQUE);"))
     composite : M.Schema <- unwrap(M.Schema, S.parse("CREATE TABLE pairs (a INTEGER NOT NULL, b BIGINT NOT NULL, PRIMARY KEY(a,b));"))
     signed : M.Schema <- unwrap(M.Schema, S.parse("CREATE TABLE limits (lo BIGINT DEFAULT (-9223372036854775808), hi BIGINT DEFAULT +0009223372036854775807, zero INTEGER DEFAULT -0);"))
@@ -74,6 +77,9 @@ def main() -> IO(Unit):
       "CREATE TABLE p (x INT UNIQUE); CREATE TABLE c (x INT, FOREIGN KEY(missing) REFERENCES p(x))",
       "CREATE TABLE p (x INT, y INT, UNIQUE(x,y)); CREATE TABLE c (x INT REFERENCES p(x,y))",
       "CREATE TABLE p (x INT UNIQUE); CREATE TABLE c (x INT REFERENCES p(x) ON DELETE CASCADE ON DELETE RESTRICT)",
+      "CREATE TABLE p (code TEXT NOT NULL); CREATE UNIQUE INDEX p_code ON p (code DESC); CREATE TABLE c (code TEXT REFERENCES p (code))",
+      "CREATE TABLE p (a INT NOT NULL, b TEXT NOT NULL); CREATE UNIQUE INDEX p_ab ON p (a ASC, b DESC); CREATE TABLE c (a INT, b TEXT, FOREIGN KEY (a, b) REFERENCES p (a, b))",
+      "CREATE TABLE p (code TEXT NOT NULL); CREATE INDEX p_code ON p (code ASC); CREATE TABLE c (code TEXT REFERENCES p (code))",
       "CREATE TABLE t (x INT REFERENCES t(x) ON FETCH CASCADE)",
       "CREATE TABLE t (x INT); CREATE INDEX t ON t(x)", "CREATE INDEX missing ON t(x)",
       "CREATE TABLE t (x INT); CREATE INDEX i ON t(missing)", "CREATE TABLE t (x INT); CREATE INDEX i ON t()",

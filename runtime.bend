@@ -71,9 +71,17 @@ def pg_failure(err: Pg.Failure) -> String:
     case Pg.Auth{why}: "Postgres authentication failed: " ++ why
     case Pg.Rejected{e}: pg_message(e)
 
+def ignore_sqlite_close(r: Result<&1, &1, U32 & String, Unit>) -> Unit:
+  match r:
+    case Done{_}: Unit{}
+    case Fail{_}: Unit{}
+
 def close(db: Db) -> IO(Unit):
   match db:
-    case SQLite{id}: IO.try(Unit, S.db.close(id))
+    case SQLite{id}:
+      do IO<Unit>:
+        r : Result<&1, &1, U32 & String, Unit> <- S.db.close(id)
+        return ignore_sqlite_close(r)
     case Postgres{conn}: Pg.close(conn)
 
 def SqlIO(-A: Type) -> Type:
@@ -304,15 +312,28 @@ def rolled_back(-A: Data, reason: String, result: Outcome<Rows>) -> Outcome<A>:
     case Bad{db, extra}: Bad{db, reason ++ " (rollback: " ++ extra ++ ")"}
     case Disconnected{extra}: Disconnected{reason ++ " (rollback: " ++ extra ++ ")"}
 
+def rollback_active(-A: Data, idle: Bool, conn: Pg.Conn, reason: String) -> IO(Outcome<A>):
+  match idle:
+    case True{}: IO.pure(Outcome<A>, Bad{Postgres{conn}, reason})
+    case False{}:
+      do IO<Outcome<A>>:
+        result : Outcome<Rows> <- run(Postgres{conn}, "", "ROLLBACK", Nil{}, 0)
+        return rolled_back(A, reason, result)
+
 def rollback(-A: Data, db: Db, reason: String) -> IO(Outcome<A>):
-  do IO<Outcome<A>>:
-    result : Outcome<Rows> <- run(db, "ROLLBACK", "ROLLBACK", Nil{}, 0)
-    return rolled_back(A, reason, result)
+  match db:
+    case SQLite{id}:
+      do IO<Outcome<A>>:
+        result : Outcome<Rows> <- run(SQLite{id}, "ROLLBACK", "", Nil{}, 0)
+        return rolled_back(A, reason, result)
+    case Postgres{Pg.Conn{tls, sock, rd, key, ms, +status}}:
+      rollback_active(A, U32.is_eq(status, 73), Pg.Conn{tls, sock, rd, key, ms, status}, reason)
 
 def committed(-A: Data, value: A, result: Outcome<Rows>) -> IO(Outcome<A>):
   match result:
     case Good{db, _}: IO.pure(Outcome<A>, Good{db, value})
-    # A deferred constraint can fail at COMMIT and leave the transaction open.
+    # SQLite can leave a transaction open after a deferred constraint fails at
+    # COMMIT. PostgreSQL rolls back automatically and reports idle status 'I' (73).
     case Bad{db, reason}: rollback(A, db, reason)
     case Disconnected{reason}: IO.pure(Outcome<A>, Disconnected{reason})
 
@@ -380,11 +401,25 @@ def pg_opened(r: Result<&1, &1, Pg.Failure, Pg.Conn>) -> IO(Result<&1, &1, Strin
         r : Outcome<Rows> <- run(Postgres{conn}, "", "SET client_encoding TO 'UTF8'", Nil{}, 0)
         configured(r)
 
+type PgConfig is Data:
+  PgConfig{host: String, port: U32, tls: Bool, user: String, password: String, database: String, timeout_ms: U32}
+
+# TLS on, 10 s connect/read deadline.
+def pg_config(host: String, port: U32, user: String, password: String, database: String) -> PgConfig:
+  PgConfig{host, port, True{}, user, password, database, 10000}
+
 def open_postgres(cfg: Pg.Config) -> IO(Result<&1, &1, String, Db>):
   Pg.Config{host, port, tls, user, pass, db, ms} = cfg
   do IO<Result<&1, &1, String, Db>>:
     r : Result<&1, &1, Pg.Failure, Pg.Conn> <- Pg.connect(Pg.Config{host, port, tls, pg_bytes(user), pg_bytes(pass), pg_bytes(db), ms})
     pg_opened(r)
+
+def open_postgres_config(cfg: PgConfig) -> IO(Result<&1, &1, String, Db>):
+  PgConfig{host, port, tls, user, password, database, timeout_ms} = cfg
+  open_postgres(Pg.Config{host, port, tls, user, password, database, timeout_ms})
+
+def open_postgres_params(host: String, port: U32, tls: Bool, user: String, password: String, database: String, timeout_ms: U32) -> IO(Result<&1, &1, String, Db>):
+  open_postgres(Pg.Config{host, port, tls, user, password, database, timeout_ms})
 
 # Foreign keys are per connection in SQLite. Enable them before any transaction.
 def sqlite_opened(r: Result<&1, &1, U32 & String, U32>) -> IO(Result<&1, &1, String, Db>):
@@ -399,3 +434,36 @@ def open_sqlite(path: String) -> IO(Result<&1, &1, String, Db>):
   do IO<Result<&1, &1, String, Db>>:
     r : Result<&1, &1, U32 & String, U32> <- S.db.open(path)
     sqlite_opened(r)
+
+def configured_unit(r: Outcome<Unit>) -> IO(Result<&1, &1, String, Db>):
+  match r:
+    case Good{db, _}: IO.pure(Result<&1, &1, String, Db>, Done{db})
+    case Bad{db, error}:
+      do IO<Result<&1, &1, String, Db>>:
+        close(db)
+        return Fail{error}
+    case Disconnected{error}: IO.pure(Result<&1, &1, String, Db>, Fail{error})
+
+def apply_busy_timeout(valid: Bool, id: U32, ms: U32) -> IO(Outcome<Unit>):
+  match valid:
+    case True{}: discard(SQLite{id}, "PRAGMA busy_timeout = " ++ U32.show(ms))
+    case False{}: IO.pure(Outcome<Unit>, Bad{SQLite{id}, "SQLite busy_timeout must fit signed 32-bit milliseconds"})
+
+# Configure SQLite's lock wait time in milliseconds (0 disables waiting).
+def sqlite_busy_timeout(db: Db, +ms: U32) -> IO(Outcome<Unit>):
+  match db:
+    case SQLite{id}: apply_busy_timeout(U32.is_le(ms, 2147483647), id, ms)
+    case Postgres{conn}: IO.pure(Outcome<Unit>, Bad{Postgres{conn}, "busy_timeout only applies to SQLite connections"})
+
+def sqlite_with_timeout(r: Result<&1, &1, String, Db>, ms: U32) -> IO(Result<&1, &1, String, Db>):
+  match r:
+    case Fail{error}: IO.pure(Result<&1, &1, String, Db>, Fail{error})
+    case Done{db}:
+      do IO<Result<&1, &1, String, Db>>:
+        configured_ms : Outcome<Unit> <- sqlite_busy_timeout(db, ms)
+        configured_unit(configured_ms)
+
+def open_sqlite_with_timeout(path: String, busy_timeout_ms: U32) -> IO(Result<&1, &1, String, Db>):
+  do IO<Result<&1, &1, String, Db>>:
+    opened : Result<&1, &1, String, Db> <- open_sqlite(path)
+    sqlite_with_timeout(opened, busy_timeout_ms)

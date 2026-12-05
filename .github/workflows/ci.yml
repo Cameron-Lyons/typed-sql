@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   test:
-    name: Bend tests (SQLite and PostgreSQL)
+    name: Bend tests (Linux SQLite and PostgreSQL)
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
@@ -43,6 +43,12 @@ jobs:
           tar -xzf "$archive" -C "$HOME/.bend" --strip-components=1
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
 
+      - name: Check pure modules
+        run: |
+          for mod in model lexer schema binding checker generate scripts; do
+            bend "$mod.bend" --check-only
+          done
+
       - name: Test checker, schema, files, and decoder
         run: |
           for suite in lexer checker query_features schema_features files decode; do
@@ -55,6 +61,7 @@ jobs:
       - name: Build CLI and verify generated modules
         run: |
           bend main.bend -o "$RUNNER_TEMP/typed-sql"
+          test "$("$RUNNER_TEMP/typed-sql" --version)" = "typed-sql 0.1.0"
           "$RUNNER_TEMP/typed-sql" generate --check examples/migrations/001_books.sql examples/queries examples/queries.bend .
           "$RUNNER_TEMP/typed-sql" generate --check tests/fixtures/schema.sql tests/fixtures/queries tests/fixtures/generated.bend .
 
@@ -66,6 +73,74 @@ jobs:
             bend "tests/$suite.bend" -o "$RUNNER_TEMP/$suite"
             "$RUNNER_TEMP/$suite"
             "$RUNNER_TEMP/$suite" "$TEST_PG_PORT" postgres postgres
+          done
+
+      - name: Test CLI migrate postgres against PostgreSQL
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGDATABASE: postgres
+          PGSSLMODE: disable
+          PGCONNECT_TIMEOUT: '10'
+        run: |
+          first=$("$RUNNER_TEMP/typed-sql" migrate postgres examples/migrations)
+          test "$first" = "Applied 2 migrations."
+          second=$("$RUNNER_TEMP/typed-sql" migrate postgres examples/migrations)
+          test "$second" = "Applied 0 migrations."
+
+      - name: Test CLI and generated SQLite caller
+        run: sh tests/cli.sh "$RUNNER_TEMP/typed-sql"
+
+  macos:
+    name: Bend tests (macOS pure, SQLite, and CLI)
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CC: clang
+      BEND_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Bend 2.0.40
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=bend-2.0.40-darwin-arm64.tar.gz
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/bendlang/bend/releases/download/v2.0.40/$archive"
+          echo "b2be003b041eb6cfc65326be18f79eb2e0bae2189be79a18c507e661b4b6900b  $archive" | shasum -a 256 -c -
+          mkdir -p "$HOME/.bend"
+          tar -xzf "$archive" -C "$HOME/.bend" --strip-components=1
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+
+      - name: Check pure modules
+        run: |
+          for mod in model lexer schema binding checker generate scripts; do
+            bend "$mod.bend" --check-only
+          done
+
+      - name: Test pure suites and decoder
+        run: |
+          for suite in lexer checker query_features schema_features files decode; do
+            bend "tests/$suite.bend" -o "$RUNNER_TEMP/$suite"
+            "$RUNNER_TEMP/$suite"
+          done
+          bend tests/decode.bend -o "$RUNNER_TEMP/decode.js"
+          node "$RUNNER_TEMP/decode.js"
+
+      - name: Build CLI and verify generated modules
+        run: |
+          bend main.bend -o "$RUNNER_TEMP/typed-sql"
+          test "$("$RUNNER_TEMP/typed-sql" --version)" = "typed-sql 0.1.0"
+          "$RUNNER_TEMP/typed-sql" generate --check examples/migrations/001_books.sql examples/queries examples/queries.bend .
+          "$RUNNER_TEMP/typed-sql" generate --check tests/fixtures/schema.sql tests/fixtures/queries tests/fixtures/generated.bend .
+
+      - name: Test SQLite runtime, migrations, and integration
+        run: |
+          for suite in runtime migrations integration; do
+            bend "tests/$suite.bend" -o "$RUNNER_TEMP/$suite"
+            "$RUNNER_TEMP/$suite"
           done
 
       - name: Test CLI and generated SQLite caller

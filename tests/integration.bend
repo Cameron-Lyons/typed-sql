@@ -2,7 +2,6 @@
 # No arguments: SQLite. PORT USER DATABASE: PostgreSQL session-local tables.
 import Base
 import bend-kit-int@0.2.0.0/int.bend as Int
-import bend-kit-postgres@0.3.1.1/postgres.bend as Pg
 import ../decode.bend as D
 import ../files.bend as F
 import ../migrations.bend as Mig
@@ -102,6 +101,42 @@ def removed(rows: List<&2, Q.Row_remove_outside>) -> Bool:
     case [Q.Row_remove_outside{id}]: equal_int(id, 2147483648)
     case _: False{}
 
+def notes_first_ok(rows: List<&2, Q.Row_notes_nulls_first>) -> Bool:
+  match rows:
+    case [Q.Row_notes_nulls_first{a, None{}},
+          Q.Row_notes_nulls_first{b, Some{empty}},
+          Q.Row_notes_nulls_first{c, Some{alpha}},
+          Q.Row_notes_nulls_first{d, Some{zeta}}]:
+      equal_int(a, 3) && equal_int(b, 2) && String.is_empty(empty) &&
+        equal_int(c, 10) && String.eq(alpha, "alpha") &&
+        equal_int(d, 2147483648) && String.eq(zeta, "zeta")
+    case _: False{}
+
+def notes_last_ok(rows: List<&2, Q.Row_notes_nulls_last>) -> Bool:
+  match rows:
+    case [Q.Row_notes_nulls_last{a, Some{zeta}},
+          Q.Row_notes_nulls_last{b, Some{alpha}},
+          Q.Row_notes_nulls_last{c, Some{empty}},
+          Q.Row_notes_nulls_last{d, None{}}]:
+      equal_int(a, 2147483648) && String.eq(zeta, "zeta") &&
+        equal_int(b, 10) && String.eq(alpha, "alpha") &&
+        equal_int(c, 2) && String.is_empty(empty) &&
+        equal_int(d, 3)
+    case _: False{}
+
+def escaped_exact_ok(rows: List<&2, Q.Row_find_escaped_note>) -> Bool:
+  match rows:
+    case [Q.Row_find_escaped_note{id, Some{note}}]:
+      equal_int(id, 10) && String.eq(note, "item_100%~end")
+    case _: False{}
+
+def escaped_wild_ok(rows: List<&2, Q.Row_find_escaped_note>) -> Bool:
+  match rows:
+    case [Q.Row_find_escaped_note{a, Some{na}}, Q.Row_find_escaped_note{b, Some{nb}}]:
+      equal_int(a, 10) && String.eq(na, "item_100%~end") &&
+        equal_int(b, 2147483648) && String.eq(nb, "itemX100YY~end")
+    case _: False{}
+
 # A rejected dynamic bound is checked before SQL and leaves a usable session.
 def pagination_error(expected: Bool, db: R.Db, message: String) -> R.Outcome<Unit>:
   match expected:
@@ -164,6 +199,23 @@ def filtering(+values: List<&2, D.I64>) -> R.Action(Unit):
     wide : List<&2, Q.Row_mixed_width> <- db => Q.q_mixed_width(db, number(values, 8n))
     ensure(mixed(wide), "one binding shared by INTEGER and BIGINT predicates")
 
+def nulls_and_escape(+values: List<&2, D.I64>) -> R.Action(Unit):
+  do R.Action<Unit>:
+    _ : List<&2, Q.Row_update_note> <- db => Q.q_update_note(db, Some{"alpha"}, number(values, 6n))
+    _ : List<&2, Q.Row_update_note> <- db => Q.q_update_note(db, Some{"zeta"}, number(values, 8n))
+    first : List<&2, Q.Row_notes_nulls_first> <- Q.q_notes_nulls_first
+    ensure(notes_first_ok(first), "ORDER BY ASC NULLS FIRST with NULL and non-NULL rows")
+    last : List<&2, Q.Row_notes_nulls_last> <- Q.q_notes_nulls_last
+    ensure(notes_last_ok(last), "ORDER BY DESC NULLS LAST with NULL and non-NULL rows")
+    _ : List<&2, Q.Row_update_note> <- db => Q.q_update_note(db, Some{"item_100%~end"}, number(values, 6n))
+    _ : List<&2, Q.Row_update_note> <- db => Q.q_update_note(db, Some{"itemX100YY~end"}, number(values, 8n))
+    exact : List<&2, Q.Row_find_escaped_note> <- db => Q.q_find_escaped_note(db, Some{"item~_100~%~~end"})
+    ensure(escaped_exact_ok(exact), "LIKE ESCAPE must match literal _, %, and ~ only")
+    prefix : List<&2, Q.Row_find_escaped_note> <- db => Q.q_find_escaped_note(db, Some{"item~_100~%~~%"})
+    ensure(escaped_exact_ok(prefix), "LIKE ESCAPE with escaped wildcards and trailing wildcard")
+    wild : List<&2, Q.Row_find_escaped_note> <- db => Q.q_find_escaped_note(db, Some{"item_100%~~end"})
+    ensure(escaped_wild_ok(wild), "LIKE ESCAPE must preserve unescaped _ and % wildcards")
+
 def mutations(+values: List<&2, D.I64>) -> R.Action(Unit):
   do R.Action<Unit>:
     changed : List<&2, Q.Row_update_note> <- db => Q.q_update_note(db, Some{""}, number(values, 2n))
@@ -172,6 +224,7 @@ def mutations(+values: List<&2, D.I64>) -> R.Action(Unit):
     ensure(found_empty(empty), "empty string differs from SQL NULL")
     nulls : List<&2, Q.Row_find_note> <- db => Q.q_find_note(db, None{})
     ensure(List.is_empty(&2, Q.Row_find_note, nulls), "nullable parameter preserves SQL NULL comparison semantics")
+    nulls_and_escape(values)
     gone : List<&2, Q.Row_remove_outside> <- db => Q.q_remove_outside(db, number(values, 0n), number(values, 7n))
     ensure(removed(gone), "DELETE NOT BETWEEN RETURNING")
 
@@ -246,7 +299,7 @@ def run(args: List<String>) -> IO(Unit):
         connected(result)
     case [_, port, user, database]:
       do IO<Unit>:
-        result : Result<&1, &1, String, R.Db> <- R.open_postgres(Pg.Config{"127.0.0.1",
+        result : Result<&1, &1, String, R.Db> <- R.open_postgres_config(R.PgConfig{"127.0.0.1",
           Maybe.default(&2, U32, U32.read(port), 5432), False{}, user, "", database, 10000})
         connected(result)
     case _: IO.die(Unit, 1, "usage: integration [LOCAL_PG_PORT USER DATABASE]")

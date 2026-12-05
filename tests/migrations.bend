@@ -2,9 +2,9 @@ import Base
 import ../files.bend as F
 import ../model.bend as M
 import ../runtime.bend as R
+import ../schema.bend as Sch
 import ../scripts.bend as S
 import ../migrations.bend as Mig
-import bend-kit-postgres@0.3.1.1/postgres.bend as Pg
 
 def assert(ok: Bool, message: String) -> IO(Unit):
   match ok:
@@ -68,6 +68,42 @@ def history_tests() -> IO(Unit):
     assert(rejected(S.History, Mig.pending([[None{}, Some{"1_first.sql"}, Some{sql}]], [one])), "NULL history fields must be rejected")
     assert(rejected(S.History, Mig.pending([[Some{"1"}, Some{"1_first.sql"}]], [one])), "short history rows must be rejected")
 
+def live_schema_ddl() -> String:
+  "CREATE TABLE ddl_books (id INTEGER DEFAULT 42, active BOOL NOT NULL DEFAULT TRUE, title TEXT NOT NULL DEFAULT ('don''t, split; this'), memo TEXT DEFAULT NULL, CONSTRAINT ddl_books_pk PRIMARY KEY (id), UNIQUE (title, active));\n"
+    ++ "CREATE INDEX ddl_books_title ON ddl_books(title DESC, id ASC);\n"
+    ++ "CREATE TABLE ddl_parents (id BIGINT NOT NULL PRIMARY KEY, tenant BIGINT NOT NULL, code TEXT NOT NULL, UNIQUE (tenant, code));\n"
+    ++ "CREATE TABLE ddl_children (id INTEGER PRIMARY KEY, parent BIGINT REFERENCES ddl_parents(id) ON DELETE CASCADE ON UPDATE NO ACTION, code TEXT NOT NULL, tenant BIGINT NOT NULL, CONSTRAINT ddl_parent_code FOREIGN KEY (code, tenant) REFERENCES ddl_parents(code, tenant));\n"
+    ++ "CREATE TABLE ddl_parent_asc (code TEXT NOT NULL);\n"
+    ++ "CREATE UNIQUE INDEX IF NOT EXISTS ddl_parent_asc_code ON ddl_parent_asc (code ASC);\n"
+    ++ "CREATE TABLE ddl_child_asc (code TEXT REFERENCES ddl_parent_asc (code) ON DELETE SET NULL ON UPDATE RESTRICT);\n"
+    ++ "CREATE TABLE ddl_parent_def (code TEXT NOT NULL);\n"
+    ++ "CREATE UNIQUE INDEX ddl_parent_def_code ON ddl_parent_def (code);\n"
+    ++ "CREATE TABLE ddl_child_def (code TEXT REFERENCES ddl_parent_def (code));\n"
+    ++ "CREATE TABLE ddl_parent_pair (a INTEGER NOT NULL, b TEXT NOT NULL);\n"
+    ++ "CREATE UNIQUE INDEX ddl_parent_pair_ab ON ddl_parent_pair (a ASC, b);\n"
+    ++ "CREATE TABLE ddl_child_pair (a INTEGER, b TEXT, FOREIGN KEY (a, b) REFERENCES ddl_parent_pair (a, b));\n"
+    ++ "CREATE TABLE ddl_desc_only (code TEXT NOT NULL);\n"
+    ++ "CREATE UNIQUE INDEX ddl_desc_only_code ON ddl_desc_only (code DESC);\n"
+    ++ "CREATE TABLE ddl_nodes (id INTEGER CONSTRAINT ddl_nodes_pk PRIMARY KEY, parent INTEGER CONSTRAINT ddl_nodes_parent REFERENCES ddl_nodes(id), label TEXT CONSTRAINT ddl_nodes_label UNIQUE);\n"
+    ++ "CREATE TABLE ddl_pairs (a INTEGER NOT NULL, b BIGINT NOT NULL, PRIMARY KEY(a,b));\n"
+    ++ "CREATE TABLE ddl_limits (lo BIGINT DEFAULT (-9223372036854775808), hi BIGINT DEFAULT +0009223372036854775807, zero INTEGER DEFAULT -0);\n"
+    ++ "CREATE TABLE ddl_narrow (lo INT DEFAULT -2147483648, hi INTEGER DEFAULT +0002147483647, absent INTEGER DEFAULT NULL);\n"
+    ++ "CREATE TABLE ddl_one (id INTEGER CONSTRAINT required NOT NULL);\n"
+    ++ "CREATE TABLE ddl_two (id INTEGER CONSTRAINT required NOT NULL);"
+
+def check_pg_desc_fk(db: R.Db) -> IO(R.Db):
+  match db:
+    case R.SQLite{id}: IO.pure(R.Db, R.SQLite{id})
+    case R.Postgres{conn}:
+      act = do R.Action<U32>:
+        R.command("CREATE TABLE ddl_bad_desc_p (code TEXT NOT NULL)")
+        R.command("CREATE UNIQUE INDEX ddl_bad_desc_idx ON ddl_bad_desc_p (code DESC)")
+        R.command("CREATE TABLE ddl_bad_desc_c (code TEXT REFERENCES ddl_bad_desc_p (code))")
+        return 0
+      do IO<R.Db>:
+        r : R.Outcome<U32> <- R.transaction(U32, act, R.Postgres{conn})
+        fails(r, "unique")
+
 def exercise(db: R.Db) -> IO(Unit):
   do IO<Unit>:
     +one : S.Migration <- F.checked(S.Migration, "create", S.parse("1_create.sql", "CREATE/* ;ignored */TABLE items(id BIGINT PRIMARY KEY, label TEXT);"))
@@ -109,10 +145,16 @@ def exercise(db: R.Db) -> IO(Unit):
     m : R.Db <- fails(dropped, "6_drop.sql: statement 2")
     restored : R.Outcome<R.Rows> <- R.run(m, view_sql, view_sql, Nil{}, 2)
     n : R.Db <- check_view(restored)
-    drop : S.Migration <- F.checked(S.Migration, "drop", S.parse("6_drop.sql", "DROP VIEW \"item;view\";"))
+    +drop : S.Migration <- F.checked(S.Migration, "drop", S.parse("6_drop.sql", "DROP VIEW \"item;view\";"))
     finished : R.Outcome<U32> <- Mig.apply([one, two, three, fixed, views, drop], n)
     o : R.Db <- counts(finished, 1)
-    R.close(o)
+    +ddl : String = live_schema_ddl()
+    _ : M.Schema <- F.checked(M.Schema, "live_schema_ddl", Sch.parse(ddl))
+    schema_mig : S.Migration <- F.checked(S.Migration, "schema ddl", S.parse("7_schema_ddl.sql", ddl))
+    applied_ddl : R.Outcome<U32> <- Mig.apply([one, two, three, fixed, views, drop, schema_mig], o)
+    p : R.Db <- counts(applied_ddl, 1)
+    q : R.Db <- check_pg_desc_fk(p)
+    R.close(q)
     IO.print("migration tests passed")
 
 def connected(r: Result<&1, &1, String, R.Db>) -> IO(Unit):
@@ -143,7 +185,7 @@ def run(args: List<String>) -> IO(Unit):
         connected(r)
     case [_, port, user, db]:
       do IO<Unit>:
-        r : Result<&1, &1, String, R.Db> <- R.open_postgres(Pg.Config{"127.0.0.1", Maybe.default(&2, U32, U32.read(port), 5432), False{}, user, "", db, 10000})
+        r : Result<&1, &1, String, R.Db> <- R.open_postgres_params("127.0.0.1", Maybe.default(&2, U32, U32.read(port), 5432), False{}, user, "", db, 10000)
         pg_connected(r)
     case _: IO.die(Unit, 1, "usage: migrations [LOCAL_PG_PORT USER DATABASE]")
 

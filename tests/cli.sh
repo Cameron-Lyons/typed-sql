@@ -52,17 +52,32 @@ expect_usage() {
 expect_usage
 expect_usage unknown
 expect_usage --help extra
+expect_usage --version extra
+expect_usage -V extra
 expect_usage check "$schema"
 expect_usage generate --check "$schema" queries
+expect_usage generate --check --check "$schema" queries "$output"
+expect_usage generate --package
+expect_usage generate --package typed-sql@0.1.0.0 "$schema" queries
+expect_usage generate --package typed-sql@0.1.0.0 --package typed-sql@0.1.0.0 "$schema" queries "$output"
+expect_usage generate --package typed-sql@0.1.0.0 "$schema" queries "$output" "$lib"
 expect_usage generate --check "$schema" queries "$output" "$lib" extra
 expect_usage migrate sqlite catalog.db
 expect_usage migrate postgres migrations extra
 
 typed-sql check "$schema" queries
+test "$(typed-sql --version)" = 'typed-sql 0.1.0'
+test "$(typed-sql -V)" = 'typed-sql 0.1.0'
 typed-sql --help >"$tmp/help"
 grep -Fq 'generate [--check]' "$tmp/help"
+grep -Fq -- '--package' "$tmp/help"
+grep -Fq -- '--version' "$tmp/help"
+grep -Fq 'PGCONNECT_TIMEOUT' "$tmp/help"
+grep -Fq 'TYPED_SQL_PG_TIMEOUT_MS' "$tmp/help"
 typed-sql -h >"$tmp/help-short"
 cmp "$tmp/help" "$tmp/help-short"
+typed-sql help >"$tmp/help-word"
+cmp "$tmp/help" "$tmp/help-word"
 (unset PWD; typed-sql generate "$schema" queries "$output")
 grep -Fxq 'import ../runtime.bend as R' "$output"
 cp "$output" "$tmp/expected.bend"
@@ -71,10 +86,30 @@ cmp "$tmp/expected.bend" "$output"
 
 # Verification is suitable for CI: it detects stale or missing output without
 # replacing the module or creating a missing one.
-before=$(stat -c '%i %y' "$output")
+touch -t 200001010000 "$output"
+before=$(ls -ldin "$output")
 typed-sql generate --check "$schema" queries "$output"
 typed-sql generate --check "$schema" queries "$output" "$lib"
-test "$before" = "$(stat -c '%i %y' "$output")"
+test "$before" = "$(ls -ldin "$output")"
+
+# BendHub --package mode emits portable package imports without needing local
+# runtime files or importable directory names in the install/output paths.
+mkdir -p "$tmp/install.0.1.0" "$tmp/out.v0.1.0"
+cp "$lib/typed-sql" "$tmp/install.0.1.0/typed-sql"
+pkg_out="$tmp/out.v0.1.0/queries.bend"
+"$tmp/install.0.1.0/typed-sql" generate --package typed-sql@0.1.0.0 "$schema" queries "$pkg_out"
+grep -Fxq 'import typed-sql@0.1.0.0/runtime.bend as R' "$pkg_out"
+grep -Fxq 'import typed-sql@0.1.0.0/decode.bend as D' "$pkg_out"
+"$tmp/install.0.1.0/typed-sql" generate --check --package typed-sql@0.1.0.0 "$schema" queries "$pkg_out"
+"$tmp/install.0.1.0/typed-sql" generate --package typed-sql@0.1.0.0 --check "$schema" queries "$pkg_out"
+hash_out="$tmp/out.v0.1.0/hashed.bend"
+"$tmp/install.0.1.0/typed-sql" generate --package 0x0123456789abcdef0123456789abcdef "$schema" queries "$hash_out"
+grep -Fxq 'import 0x0123456789abcdef0123456789abcdef/runtime.bend as R' "$hash_out"
+grep -Fxq 'import 0x0123456789abcdef0123456789abcdef/decode.bend as D' "$hash_out"
+"$tmp/install.0.1.0/typed-sql" generate --check --package 0x0123456789abcdef0123456789abcdef "$schema" queries "$hash_out"
+for bad_pkg in 'typed-sql@0.1.0' 'Bad@0.1.0.0' '0x' '0xABCDEF' 'typed-sql@0.1.0.0/sub'; do
+    expect_error 'BendHub package' typed-sql generate --package "$bad_pkg" "$schema" queries "$pkg_out"
+done
 # PATH lookup must skip an earlier file that cannot be executed.
 mkdir "$tmp/shadow"
 cp "$lib/typed-sql" "$tmp/shadow/typed-sql"
@@ -127,13 +162,22 @@ expect_error 'invalid UTF-8' typed-sql generate "$schema" queries "$output"
 cmp "$tmp/expected.bend" "$output"
 rm queries/boundary.sql
 
-# Invalid migration directories fail before opening SQLite or PostgreSQL.
+# Invalid and empty migration directories fail before opening SQLite or PostgreSQL.
+mkdir -p empty-migrations/nested.sql
+printf 'not sql\n' >empty-migrations/README.txt
+expect_error 'no .sql migration files' typed-sql migrate sqlite unopened-empty.db empty-migrations
+test ! -e unopened-empty.db
+expect_error 'no .sql migration files' env PGPORT=invalid typed-sql migrate postgres empty-migrations
 mkdir duplicates
 cp migrations/001_books.sql duplicates/001_books.sql
 cp migrations/001_books.sql duplicates/1_duplicate.sql
 expect_error 'duplicate migration version' typed-sql migrate sqlite unopened.db duplicates
 test ! -e unopened.db
 expect_error 'duplicate migration version' env PGPORT=invalid typed-sql migrate postgres duplicates
+expect_error 'PGCONNECT_TIMEOUT' env PGCONNECT_TIMEOUT=invalid typed-sql migrate postgres migrations
+expect_error 'PGCONNECT_TIMEOUT' env PGCONNECT_TIMEOUT=5000000 typed-sql migrate postgres migrations
+expect_error 'TYPED_SQL_PG_TIMEOUT_MS' env TYPED_SQL_PG_TIMEOUT_MS=invalid typed-sql migrate postgres migrations
+expect_error 'nonexistent-lib' typed-sql generate "$schema" queries "$output" "$tmp/nonexistent-lib"
 
 # Paths are passed literally, including shell syntax, quotes, and newlines.
 odd='queries $(touch injected-dollar) `touch injected-backtick`'

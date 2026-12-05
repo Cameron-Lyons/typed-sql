@@ -1,7 +1,6 @@
 # Run without arguments for SQLite, or with a local Postgres port, user and db.
 import Base
 import ../runtime.bend as R
-import bend-kit-postgres@0.3.1.1/postgres.bend as Pg
 
 def rows_equal(rows: R.Rows) -> Bool:
   match rows:
@@ -164,6 +163,60 @@ def outer_transaction(db: R.Db) -> IO(R.Db):
     rolled : R.Outcome<R.Rows> <- R.run(d3, "ROLLBACK", "ROLLBACK", Nil{}, 0)
     success(rolled, False{})
 
+def check_busy_timeout(db: R.Db, expected: String) -> IO(R.Db):
+  do IO<R.Db>:
+    result : R.Outcome<R.Rows> <- R.run(db, "SELECT CAST(timeout AS TEXT) FROM pragma_busy_timeout", "", Nil{}, 1)
+    counted(result, expected)
+
+def busy_timeout_ok(result: R.Outcome<Unit>) -> IO(R.Db):
+  match result:
+    case R.Good{db, _}: IO.pure(R.Db, db)
+    case R.Bad{db, error}:
+      do IO<R.Db>:
+        R.close(db)
+        IO.die(R.Db, 1, error)
+    case R.Disconnected{error}: IO.die(R.Db, 1, error)
+
+def busy_timeout_rejected(result: R.Outcome<Unit>) -> IO(R.Db):
+  match result:
+    case R.Bad{db, _}: IO.pure(R.Db, db)
+    case R.Good{db, _}: assert_rows(False{}, db)
+    case R.Disconnected{error}: IO.die(R.Db, 1, error)
+
+def busy_timeout_checks(db: R.Db) -> IO(R.Db):
+  match db:
+    case R.Postgres{conn}:
+      do IO<R.Db>:
+        r : R.Outcome<Unit> <- R.sqlite_busy_timeout(R.Postgres{conn}, 1000)
+        busy_timeout_rejected(r)
+    case R.SQLite{id}:
+      do IO<R.Db>:
+        set : R.Outcome<Unit> <- R.sqlite_busy_timeout(R.SQLite{id}, 1234)
+        d1 : R.Db <- busy_timeout_ok(set)
+        d2 : R.Db <- check_busy_timeout(d1, "1234")
+        overflow : R.Outcome<Unit> <- R.sqlite_busy_timeout(d2, 3000000000)
+        d3 : R.Db <- busy_timeout_rejected(overflow)
+        check_busy_timeout(d3, "1234")
+
+def opened_timeout(r: Result<&1, &1, String, R.Db>) -> IO(Unit):
+  match r:
+    case Fail{why}: IO.die(Unit, 1, why)
+    case Done{db}:
+      do IO<Unit>:
+        checked : R.Db <- check_busy_timeout(db, "2500")
+        R.close(checked)
+
+def sqlite_helpers_check(db: R.Db) -> IO(R.Db):
+  match db:
+    case R.Postgres{conn}: IO.pure(R.Db, R.Postgres{conn})
+    case R.SQLite{id}:
+      do IO<R.Db>:
+        r : Result<&1, &1, String, R.Db> <- R.open_sqlite_with_timeout(":memory:", 2500)
+        opened_timeout(r)
+        # Closing an invalid SQLite handle must not abort the process.
+        R.close(R.SQLite{999999})
+        return R.SQLite{id}
+
 def exercise(db: R.Db) -> IO(Unit):
   +ddl : String = "CREATE TEMPORARY TABLE test_runtime (id BIGINT PRIMARY KEY, name TEXT, note TEXT, parent BIGINT REFERENCES test_runtime(id))"
   +sqlite_insert : String = "INSERT INTO test_runtime (id, name, note) VALUES (?1, ?2, ?3)"
@@ -185,7 +238,9 @@ def exercise(db: R.Db) -> IO(Unit):
     dbtx : R.Db <- outer_transaction(db4)
     dbshape : R.Db <- shape_checks(dbtx)
     dbactions : R.Db <- transactions(dbshape)
-    clean : R.Db <- storage_classes(dbactions)
+    dbbusy : R.Db <- busy_timeout_checks(dbactions)
+    dbhelpers : R.Db <- sqlite_helpers_check(dbbusy)
+    clean : R.Db <- storage_classes(dbhelpers)
     e : R.Outcome<R.Rows> <- R.run(clean, "SELECT CAST(id AS TEXT), name, note FROM test_runtime ORDER BY id", "SELECT id, name, note FROM test_runtime ORDER BY id", Nil{}, 3)
     db5 : R.Db <- success(e, True{})
     R.close(db5)
@@ -204,7 +259,7 @@ def run(args: List<String>) -> IO(Unit):
         opened(r)
     case [_, port, user, db]:
       do IO<Unit>:
-        r : Result<&1, &1, String, R.Db> <- R.open_postgres(Pg.Config{"127.0.0.1", Maybe.default(&2, U32, U32.read(port), 5432), False{}, user, "", db, 10000})
+        r : Result<&1, &1, String, R.Db> <- R.open_postgres_config(R.PgConfig{"127.0.0.1", Maybe.default(&2, U32, U32.read(port), 5432), False{}, user, "", db, 10000})
         opened(r)
     case _: IO.die(Unit, 1, "usage: runtime [LOCAL_PG_PORT USER DATABASE]")
 

@@ -1,6 +1,5 @@
 import Base
 import bend-kit-files@0.4.0.1/files.bend as Fs
-import bend-kit-postgres@0.3.1.1/postgres.bend as Pg
 import ./checker.bend as C
 import ./generate.bend as G
 import ./model.bend as M
@@ -56,14 +55,36 @@ def generated(+out: String, contents: String, verify: Bool) -> IO(Unit):
         F.replace(out, contents)
         IO.print("Generated " ++ out)
 
-def generate_cmd(schema: String, dir: String, +out: String, library: IO(String), verify: Bool) -> IO(Unit):
+type ImportTarget is Data:
+  DefaultLib{}
+  LocalLib{dir: String}
+  PackageLib{pkg: String}
+
+def generate_with_prefix(schema: String, dir: String, +out: String, resolve_prefix: IO(String), verify: Bool) -> IO(Unit):
   do IO<Unit>:
-    F.checked(Unit, out, M.require(F.valid_output(out), "expected an importable .bend output filename"))
     reversed : Queries <- load_queries(~Queries, ~collect_query, schema, dir, Nil{})
     qs : Queries = List.reverse(&2, M.Query, reversed)
-    lib : String <- library
-    +prefix : String <- F.library_prefix(out, lib)
+    +prefix : String <- resolve_prefix
     generated(out, G.emit(qs, prefix ++ "runtime.bend", prefix ++ "decode.bend"), verify)
+
+def default_prefix(program: String, out: String) -> IO(String):
+  do IO<String>:
+    lib : String <- F.default_library(program)
+    F.library_prefix(out, lib)
+
+def generate_for_target(target: ImportTarget, program: String, schema: String, dir: String, +out: String, verify: Bool) -> IO(Unit):
+  match target:
+    case PackageLib{+pkg}:
+      do IO<Unit>:
+        prefix : String <- F.checked(String, pkg, F.package_prefix(pkg))
+        generate_with_prefix(schema, dir, out, IO.pure(String, prefix), verify)
+    case DefaultLib{}: generate_with_prefix(schema, dir, out, default_prefix(program, out), verify)
+    case LocalLib{lib}: generate_with_prefix(schema, dir, out, F.library_prefix(out, lib), verify)
+
+def generate_cmd(program: String, schema: String, dir: String, +out: String, target: ImportTarget, verify: Bool) -> IO(Unit):
+  do IO<Unit>:
+    F.checked(Unit, out, M.require(F.valid_output(out), "expected an importable .bend output filename"))
+    generate_for_target(target, program, schema, dir, out, verify)
 
 def read_migrations(names: F.Strings, +dir: String, acc: S.History) -> IO(S.History):
   match names:
@@ -97,7 +118,8 @@ def with_db(r: Result<&1, &1, String, R.Db>, ms: S.History) -> IO(Unit):
 
 def migrate(+dir: String, open_db: IO(Result<&1, &1, String, R.Db>)) -> IO(Unit):
   do IO<Unit>:
-    names : F.Strings <- F.sql_files(dir)
+    +names : F.Strings <- F.sql_files(dir)
+    F.checked(Unit, dir, M.require(Bool.not(List.is_empty(&2, String, names)), "no .sql migration files"))
     ms : S.History <- read_migrations(names, dir, Nil{})
     ordered : S.History <- F.checked(S.History, dir, S.ordered(ms))
     r : Result<&1, &1, String, R.Db> <- open_db
@@ -129,6 +151,39 @@ def tcp_port(parsed: Maybe<&2, U32>) -> M.Checked(U32):
     case Some{+n}: tcp_port_range(U32.is_gt(n, 0) && U32.is_le(n, 65535), n)
     case None{}: tcp_port_range(False{}, 0)
 
+def pg_timeout_ms_value(parsed: Maybe<&2, U32>) -> M.Checked(U32):
+  match parsed:
+    case Some{ms}: Done{ms}
+    case None{}: Fail{"expected a timeout in milliseconds (0 for none)"}
+
+def pg_timeout_secs_range(ok: Bool, secs: U32) -> M.Checked(U32):
+  match ok:
+    case True{}: Done{(secs * 1000 : U32)}
+    case False{}: Fail{"expected a timeout in seconds from 0 to 4294967"}
+
+def pg_timeout_secs_value(parsed: Maybe<&2, U32>) -> M.Checked(U32):
+  match parsed:
+    case Some{+secs}: pg_timeout_secs_range(U32.is_le(secs, 4294967), secs)
+    case None{}: pg_timeout_secs_range(False{}, 0)
+
+def pg_connect_timeout(r: Result<&1, &1, U32 & String, String>) -> IO(U32):
+  match r:
+    case Done{s}: F.checked(U32, "PGCONNECT_TIMEOUT", pg_timeout_secs_value(U32.read(s)))
+    case Fail{_}: IO.pure(U32, 10000)
+
+def pg_timeout_env(r: Result<&1, &1, U32 & String, String>) -> IO(U32):
+  match r:
+    case Done{s}: F.checked(U32, "TYPED_SQL_PG_TIMEOUT_MS", pg_timeout_ms_value(U32.read(s)))
+    case Fail{_}:
+      do IO<U32>:
+        secs : Result<&1, &1, U32 & String, String> <- IO.get_env("PGCONNECT_TIMEOUT")
+        pg_connect_timeout(secs)
+
+def pg_timeout() -> IO(U32):
+  do IO<U32>:
+    ms : Result<&1, &1, U32 & String, String> <- IO.get_env("TYPED_SQL_PG_TIMEOUT_MS")
+    pg_timeout_env(ms)
+
 def pg_open() -> IO(Result<&1, &1, String, R.Db>):
   do IO<Result<&1, &1, String, R.Db>>:
     host : String <- env("PGHOST", "localhost")
@@ -139,18 +194,32 @@ def pg_open() -> IO(Result<&1, &1, String, R.Db>):
     port : U32 <- F.checked(U32, "PGPORT", tcp_port(U32.read(number)))
     mode : String <- env("PGSSLMODE", "verify-full")
     tls : Bool <- F.checked(Bool, "PGSSLMODE", ssl_mode(mode))
-    R.open_postgres(Pg.Config{host, port, tls, user, password, database, 10000})
+    timeout_ms : U32 <- pg_timeout()
+    R.open_postgres_config(R.PgConfig{host, port, tls, user, password, database, timeout_ms})
+
+def version() -> String:
+  "typed-sql 0.1.0"
 
 def usage() -> String:
   "typed-sql check SCHEMA.sql QUERY_DIR\n"
-    ++ "typed-sql generate [--check] SCHEMA.sql QUERY_DIR OUTPUT.bend [LIB_DIR]\n"
+    ++ "typed-sql generate [--check] [--package PACKAGE] SCHEMA.sql QUERY_DIR OUTPUT.bend [LIB_DIR]\n"
     ++ "typed-sql migrate sqlite DATABASE MIGRATION_DIR\n"
-    ++ "typed-sql migrate postgres MIGRATION_DIR\n\n"
-    ++ "generate --check verifies that OUTPUT.bend is current without changing it."
+    ++ "typed-sql migrate postgres MIGRATION_DIR\n"
+    ++ "typed-sql --help | -h | help\n"
+    ++ "typed-sql --version | -V\n\n"
+    ++ "generate --check verifies that OUTPUT.bend is current without changing it.\n"
+    ++ "generate --package emits BendHub imports (<name>@<a>.<b>.<c>.<d> or 0x<hex>) instead of local LIB_DIR.\n"
+    ++ "migrate postgres reads PGHOST, PGPORT, PGUSER, PGDATABASE, PGPASSWORD, PGSSLMODE,\n"
+    ++ "and PGCONNECT_TIMEOUT (seconds) or TYPED_SQL_PG_TIMEOUT_MS (milliseconds, default 10000)."
 
 def help_args(args: List<String>) -> IO(Unit):
   match args:
     case Nil{}: IO.print(usage)
+    case _: IO.die(Unit, 2, usage)
+
+def version_args(args: List<String>) -> IO(Unit):
+  match args:
+    case Nil{}: IO.print(version)
     case _: IO.die(Unit, 2, usage)
 
 def check_args(args: List<String>) -> IO(Unit):
@@ -158,16 +227,33 @@ def check_args(args: List<String>) -> IO(Unit):
     case [schema, dir]: check_cmd(schema, dir)
     case _: IO.die(Unit, 2, usage)
 
-def generate_args(program: String, args: List<String>, verify: Bool) -> IO(Unit):
+def generate_package_args(pkg: String, program: String, args: List<String>, verify: Bool) -> IO(Unit):
   match args:
-    case [schema, dir, out]: generate_cmd(schema, dir, out, F.default_library(program), verify)
-    case [schema, dir, out, lib]: generate_cmd(schema, dir, out, IO.pure(String, lib), verify)
+    case [schema, dir, out]: generate_cmd(program, schema, dir, out, PackageLib{pkg}, verify)
     case _: IO.die(Unit, 2, usage)
 
-def generate_options(program: String, args: List<String>) -> IO(Unit):
+def generate_local_args(program: String, args: List<String>, verify: Bool) -> IO(Unit):
   match args:
-    case "--check" <> rest: generate_args(program, rest, True{})
-    case _: generate_args(program, args, False{})
+    case [schema, dir, out]: generate_cmd(program, schema, dir, out, DefaultLib{}, verify)
+    case [schema, dir, out, lib]: generate_cmd(program, schema, dir, out, LocalLib{lib}, verify)
+    case _: IO.die(Unit, 2, usage)
+
+def generate_args(pkg: Maybe<&2, String>, program: String, args: List<String>, verify: Bool) -> IO(Unit):
+  match pkg:
+    case Some{p}: generate_package_args(p, program, args, verify)
+    case None{}: generate_local_args(program, args, verify)
+
+def generate_options(args: List<String>, program: String, verify: Bool, pkg: Maybe<&2, String>) -> IO(Unit):
+  match args:
+    case "--check" <> rest:
+      match verify:
+        case False{}: generate_options(rest, program, True{}, pkg)
+        case True{}: IO.die(Unit, 2, usage)
+    case "--package" <> tail:
+      match tail pkg:
+        case value <> rest None{}: generate_options(rest, program, verify, Some{value})
+        case _ _: IO.die(Unit, 2, usage)
+    case rest: generate_args(pkg, program, rest, verify)
 
 def sqlite_args(args: List<String>) -> IO(Unit):
   match args:
@@ -192,6 +278,8 @@ def command_kind(command: String) -> U32:
     case "--help": 1
     case "-h": 1
     case "help": 1
+    case "--version": 5
+    case "-V": 5
     case "check": 2
     case "generate": 3
     case "migrate": 4
@@ -201,8 +289,9 @@ def command_args(program: String, kind: U32, args: List<String>) -> IO(Unit):
   match kind:
     case 1: help_args(args)
     case 2: check_args(args)
-    case 3: generate_options(program, args)
+    case 3: generate_options(args, program, False{}, None{})
     case 4: migrate_args(args)
+    case 5: version_args(args)
     case _: IO.die(Unit, 2, usage)
 
 def dispatch(args: List<String>) -> IO(Unit):
