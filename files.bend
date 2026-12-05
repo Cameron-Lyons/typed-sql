@@ -134,6 +134,10 @@ def read(+path: String) -> IO(String):
 def sql_file(name: String) -> Bool:
   String.ends_with(name, ".sql")
 
+def migration_file(name: String) -> Bool:
+  +n = name
+  String.ends_with(n, ".sql") && Bool.not(String.ends_with(n, ".down.sql"))
+
 def is_regular(info: Fs.Info) -> Bool:
   match info:
     case Fs.Info{Fs.Regular{}, _, _}: True{}
@@ -174,6 +178,27 @@ def sql_files(+dir: String) -> IO(Strings):
     r : Result<&1, &1, U32 & String, Strings> <- Fs.list_dir(dir)
     names : Strings <- result(Strings, dir, r)
     regular_entries(List.filter(~String, ~sql_file, names), dir, Nil{})
+
+def migration_files(+dir: String) -> IO(Strings):
+  do IO<Strings>:
+    r : Result<&1, &1, U32 & String, Strings> <- Fs.list_dir(dir)
+    names : Strings <- result(Strings, dir, r)
+    regular_entries(List.filter(~String, ~migration_file, names), dir, Nil{})
+
+def read_optional_stat(+path: String, st: Result<&1, &1, U32 & String, Fs.Info>) -> IO(Maybe<&2, String>):
+  match st:
+    case Fail{(2, _)}: IO.pure(Maybe<&2, String>, None{})
+    case Fail{e}: result(Maybe<&2, String>, path, Fail{e})
+    case Done{Fs.Info{Fs.Regular{}, _, _}}:
+      do IO<Maybe<&2, String>>:
+        text : String <- read(path)
+        return Some{text}
+    case Done{_}: IO.die(Maybe<&2, String>, 1, path ++ ": expected a regular file")
+
+def read_optional(+path: String) -> IO(Maybe<&2, String>):
+  do IO<Maybe<&2, String>>:
+    st : Result<&1, &1, U32 & String, Fs.Info> <- Fs.stat(path)
+    read_optional_stat(path, st)
 
 def write_result(+tmp: String, +out: String, r: Result<&1, &1, U32 & String, Unit>) -> IO(Unit):
   match r:
@@ -393,9 +418,12 @@ def library_prefix(+out: String, lib: String) -> IO(String):
     +here : String <- resolve(output_parent(String.reverse(out)), False{})
     +there : String <- resolve(lib, False{})
     +name : String = Fs.path.file_name(out)
-    overlaps : Bool = String.eq(here, there) && (String.eq(name, "runtime.bend") || String.eq(name, "decode.bend") || String.eq(name, "rows.bend"))
+    overlaps : Bool = String.eq(here, there) && (String.eq(name, "runtime.bend") || String.eq(name, "decode.bend") || String.eq(name, "rows.bend") || String.eq(name, "url.bend"))
     checked(Unit, out, M.require(Bool.not(overlaps), "output would replace its own runtime or decoder"))
     check_library_file(there, "runtime.bend")
     check_library_file(there, "decode.bend")
     check_library_file(there, "rows.bend")
+    check_library_file(there, "url.bend")
+    check_library_file(there, "effs/unix_connect.c")
+    check_library_file(there, "effs/unix_connect.js")
     checked(String, out, import_prefix(here, there))

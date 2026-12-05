@@ -115,7 +115,8 @@ jobs:
           mkdir -p "$stage_dir" "$RUNNER_TEMP/dist"
           cp "$RUNNER_TEMP/typed-sql" "$stage_dir/typed-sql"
           chmod 755 "$stage_dir/typed-sql"
-          cp runtime.bend decode.bend rows.bend LICENSE README.md "$stage_dir/"
+          cp runtime.bend decode.bend rows.bend url.bend model.bend scripts.bend migrations.bend LICENSE README.md CHANGELOG.md "$stage_dir/"
+          cp -R effs "$stage_dir/"
           COPYFILE_DISABLE=1 tar -C "$RUNNER_TEMP/release" -czf "$RUNNER_TEMP/dist/${stage_name}.tar.gz" "$stage_name"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

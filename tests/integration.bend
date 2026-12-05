@@ -417,12 +417,41 @@ def wave1_features(+values: List<&2, D.I64>) -> R.Action(Unit):
     wave1_reads_a(values)
     wave1_reads_b(values)
 
+def is_failed_unit(r: Result<&2, &2, String, Unit>) -> Bool:
+  match r:
+    case Fail{_}: True{}
+    case Done{_}: False{}
+
+def single_count_eq(rows: R.Rows, expected: String) -> Bool:
+  match rows:
+    case [[Some{c}]]: String.eq(c, expected)
+    case _: False{}
+
+def wave2_checks(+values: List<&2, D.I64>) -> R.Action(Unit):
+  do R.Action<Unit>:
+    # Repeated calls to generated typed queries exercise Postgres prepared-statement reuse.
+    joined2 : List<&2, Q.Row_join_items_metrics> <- Q.q_join_items_metrics
+    ensure(join_ok(joined2), "repeated generated query call must return identical joined rows")
+    grouped2 : List<&2, Q.Row_group_item_stats> <- db => Q.q_group_item_stats(db, number(values, 3n))
+    ensure(group_ok(grouped2), "repeated parameterized generated query call must return identical aggregates")
+    # Savepoint inner rollback must leave outer transaction intact on both SQLite and Postgres.
+    sp_res : Result<&2, &2, String, Unit> <- R.try_savepoint(Unit, "sp_integration", do R.Action<Unit>:
+      R.command("INSERT INTO integration_categories (id, label) VALUES (999, 'rolled_back')")
+      R.Action.fail(Unit, "abort inner savepoint"))
+    ensure(is_failed_unit(sp_res), "expected savepoint to roll back inner failure")
+    cats_check : R.Rows <- R.query(
+      "SELECT CAST(COUNT(*) AS TEXT) FROM integration_categories WHERE id = 999",
+      "SELECT CAST(COUNT(*) AS TEXT) FROM integration_categories WHERE id = 999",
+      Nil{}, 1)
+    ensure(single_count_eq(cats_check, "0"), "savepoint rollback must undo inner insert")
+
 def queries(+values: List<&2, D.I64>) -> R.Action(Unit):
   do R.Action<Unit>:
     seed(values)
     ordering(values)
     filtering(values)
     wave1_features(values)
+    wave2_checks(values)
     mutations(values)
 
 def finished(result: R.Outcome<Unit>) -> IO(Unit):
@@ -470,16 +499,32 @@ def scoped(result: R.Outcome<R.Rows>) -> IO(Unit):
 
 def scope(db: R.Db) -> IO(Unit):
   match db:
-    case R.SQLite{id}: exercise(R.SQLite{id})
-    case R.Postgres{conn}:
+    case R.SQLite{id, sp}: exercise(R.SQLite{id, sp})
+    case R.Postgres{conn, cache, sp}:
       do IO<Unit>:
-        result : R.Outcome<R.Rows> <- R.run(R.Postgres{conn}, "", "SET search_path TO pg_temp", Nil{}, 0)
+        result : R.Outcome<R.Rows> <- R.run(R.Postgres{conn, cache, sp}, "", "SET search_path TO pg_temp", Nil{}, 0)
         scoped(result)
 
 def connected(result: Result<&1, &1, String, R.Db>) -> IO(Unit):
   match result:
     case Done{db}: scope(db)
     case Fail{why}: IO.die(Unit, 1, why)
+
+def env_value(r: Result<&1, &1, U32 & String, String>, fallback: String) -> String:
+  match r:
+    case Done{s}: s
+    case Fail{_}: fallback
+
+def env(key: String, fallback: String) -> IO(String):
+  do IO<String>:
+    r : Result<&1, &1, U32 & String, String> <- IO.get_env(key)
+    return env_value(r, fallback)
+
+def pg_tls_mode(mode: String) -> IO(Bool):
+  match mode:
+    case "verify-full": IO.pure(Bool, True{})
+    case "disable": IO.pure(Bool, False{})
+    case _: IO.die(Bool, 1, "PGSSLMODE: expected verify-full or disable")
 
 def run(args: List<String>) -> IO(Unit):
   match args:
@@ -489,8 +534,12 @@ def run(args: List<String>) -> IO(Unit):
         connected(result)
     case [_, port, user, database]:
       do IO<Unit>:
-        result : Result<&1, &1, String, R.Db> <- R.open_postgres_config(R.PgConfig{"127.0.0.1",
-          Maybe.default(&2, U32, U32.read(port), 5432), False{}, user, "", database, 10000})
+        host : String <- env("PGHOST", "127.0.0.1")
+        password : String <- env("PGPASSWORD", "")
+        mode : String <- env("PGSSLMODE", "disable")
+        tls : Bool <- pg_tls_mode(mode)
+        result : Result<&1, &1, String, R.Db> <- R.open_postgres_config(R.PgConfig{host,
+          Maybe.default(&2, U32, U32.read(port), 5432), tls, user, password, database, 10000})
         connected(result)
     case _: IO.die(Unit, 1, "usage: integration [LOCAL_PG_PORT USER DATABASE]")
 

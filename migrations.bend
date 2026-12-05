@@ -18,6 +18,26 @@ type JournalState is Data:
   JournalLegacy{}
   JournalCurrent{}
 
+type DownScript is Data:
+  DownMissing{expected_name: String}
+  DownPresent{down: S.DownMigration}
+  DownInvalid{down_name: String, error: String}
+
+def DownMap() -> Data:
+  Map<&2, DownScript>
+
+def empty_downs() -> DownMap:
+  Map.new(&2, DownScript)
+
+def down_map_from_list_go(xs: S.DownHistory, acc: DownMap) -> DownMap:
+  match xs:
+    case Nil{}: acc
+    case S.DownMigration{v, +name, dname, stmts} <> rest:
+      down_map_from_list_go(rest, Map.set(&2, DownScript, acc, name, DownPresent{S.DownMigration{v, name, dname, stmts}}))
+
+def down_map_from_list(xs: S.DownHistory) -> DownMap:
+  down_map_from_list_go(xs, empty_downs())
+
 def annotate(-A: Data, name: String, r: R.Outcome<A>) -> R.Outcome<A>:
   match r:
     case R.Good{db, x}: R.Good{db, x}
@@ -54,6 +74,25 @@ def apply_each(xs: S.History, count: U32) -> R.Action(U32):
       do R.Action<U32>:
         apply_one(m)
         apply_each(rest, (count + 1 : U32))
+
+def rollback_one(dm: S.DownMigration) -> R.Action(Unit):
+  S.DownMigration{version, _, +down_name, sql} = dm
+  act = do R.Action<Unit>:
+    statements(sql)
+    _ : R.Rows <- R.query(
+      "DELETE FROM _bend_migrations WHERE version = ?1",
+      "DELETE FROM _bend_migrations WHERE version = $1::bigint",
+      [Some{U32.show(version)}], 0)
+    return Unit{}
+  db => IO.bind(R.Outcome<Unit>, R.Outcome<Unit>, act(db), r => IO.pure(R.Outcome<Unit>, annotate(Unit, down_name, r)))
+
+def rollback_each(xs: S.DownHistory, count: U32) -> R.Action(U32):
+  match xs:
+    case Nil{}: R.Action.pure(U32, count)
+    case dm <> rest:
+      do R.Action<U32>:
+        rollback_one(dm)
+        rollback_each(rest, (count + 1 : U32))
 
 def has_column(rows: R.Rows, +target: String) -> Bool:
   match rows:
@@ -115,6 +154,49 @@ def pending(rows: R.Rows, xs: S.History) -> M.Checked(S.History):
         pending(rs, rest)
     case _ _: Fail{"invalid row in _bend_migrations"}
 
+# Validate applied journal rows against the local history and return the applied
+# migrations in reverse order (most recently applied first) for rollback.
+def applied_prefix_go(rows: R.Rows, xs: S.History, acc: S.History) -> M.Checked(S.History):
+  match rows xs:
+    case Nil{} _: Done{acc}
+    case _ <> _ Nil{}: Fail{"database has migrations missing from the local directory"}
+    case [Some{v}, Some{+n}, Some{src}] <> rs S.Migration{+version, +name, +source, stmts} <> rest:
+      do M.Checked<S.History>:
+        M.require(String.eq(v, U32.show(version)) && String.eq(n, name) && String.eq(src, source), "migration history differs at " ++ name ++ " (database has " ++ n ++ ")")
+        applied_prefix_go(rs, rest, S.Migration{version, name, source, stmts} <> acc)
+    case [Some{v}, Some{+n}, Some{src}, _] <> rs S.Migration{+version, +name, +source, stmts} <> rest:
+      do M.Checked<S.History>:
+        M.require(String.eq(v, U32.show(version)) && String.eq(n, name) && String.eq(src, source), "migration history differs at " ++ name ++ " (database has " ++ n ++ ")")
+        applied_prefix_go(rs, rest, S.Migration{version, name, source, stmts} <> acc)
+    case _ _: Fail{"invalid row in _bend_migrations"}
+
+def applied_prefix(rows: R.Rows, xs: S.History) -> M.Checked(S.History):
+  applied_prefix_go(rows, xs, Nil{})
+
+def take_steps(n: Nat, xs: S.History) -> S.History:
+  match n xs:
+    case 0n _: Nil{}
+    case _ Nil{}: Nil{}
+    case 1n+k m <> rest: m <> take_steps(k, rest)
+
+def lookup_down_item(got: DownMap & DownScript) -> M.Checked(S.DownMigration):
+  (_, entry) = got
+  match entry:
+    case DownPresent{dm}: Done{dm}
+    case DownMissing{expected}: Fail{"missing down migration file: " ++ expected}
+    case DownInvalid{dname, err}: Fail{dname ++ ": " ++ err}
+
+def resolve_downs_go(targets: S.History, +downs: DownMap, acc: S.DownHistory) -> M.Checked(S.DownHistory):
+  match targets:
+    case Nil{}: Done{List.reverse(&2, S.DownMigration, acc)}
+    case S.Migration{_, +name, _, _} <> rest:
+      do M.Checked<S.DownHistory>:
+        dm : S.DownMigration <- lookup_down_item(Map.get(DownScript, DownMissing{S.down_name(name)}, downs, name))
+        resolve_downs_go(rest, downs, dm <> acc)
+
+def resolve_downs(targets: S.History, downs: DownMap) -> M.Checked(S.DownHistory):
+  resolve_downs_go(targets, downs, Nil{})
+
 def pending_statuses_go(xs: S.History, acc: Statuses) -> Statuses:
   match xs:
     case Nil{}: List.reverse(&2, StatusEntry, acc)
@@ -140,12 +222,12 @@ def classify(rows: R.Rows, xs: S.History) -> M.Checked(Statuses):
 
 def lock(db: R.Db) -> IO(R.Outcome<Unit>):
   match db:
-    case R.SQLite{id}: IO.pure(R.Outcome<Unit>, R.Good{R.SQLite{id}, Unit{}})
-    case R.Postgres{conn}:
+    case R.SQLite{id, sp}: IO.pure(R.Outcome<Unit>, R.Good{R.SQLite{id, sp}, Unit{}})
+    case R.Postgres{conn, cache, sp}:
       act = do R.Action<Unit>:
         _ : R.Rows <- R.query("", "SELECT pg_advisory_xact_lock(1650814564, 1936813164)", Nil{}, 1)
         return Unit{}
-      act(R.Postgres{conn})
+      act(R.Postgres{conn, cache, sp})
 
 def apply_locked(xs: S.History) -> R.Action(U32):
   do R.Action<U32>:
@@ -183,4 +265,33 @@ def dry_run(xs: S.History, db: R.Db) -> IO(R.Outcome<S.History>):
     state : JournalState <- inspect_journal()
     rows : R.Rows <- read_journal_rows(state)
     R.Action.checked(S.History, pending(rows, ordered))
+  act(db)
+
+def down_plan(rows: R.Rows, ordered: S.History, downs: DownMap, steps: U32) -> M.Checked(S.DownHistory):
+  do M.Checked<S.DownHistory>:
+    applied_rev : S.History <- applied_prefix(rows, ordered)
+    resolve_downs(take_steps(U32.to_nat(steps), applied_rev), downs)
+
+def down_locked(ordered: S.History, downs: DownMap, steps: U32) -> R.Action(U32):
+  do R.Action<U32>:
+    lock
+    state : JournalState <- inspect_journal()
+    rows : R.Rows <- read_journal_rows(state)
+    plan : S.DownHistory <- R.Action.checked(S.DownHistory, down_plan(rows, ordered, downs, steps))
+    rollback_each(plan, 0)
+
+def down(xs: S.History, downs: DownMap, +steps: U32, db: R.Db) -> IO(R.Outcome<U32>):
+  act = do R.Action<U32>:
+    R.Action.checked(Unit, M.require(U32.is_gt(steps, 0), "rollback steps must be at least 1"))
+    ordered : S.History <- R.Action.checked(S.History, S.ordered(xs))
+    db => R.transact(U32, R.begin_migration, down_locked(ordered, downs, steps), db)
+  act(db)
+
+def down_dry_run(xs: S.History, downs: DownMap, +steps: U32, db: R.Db) -> IO(R.Outcome<S.DownHistory>):
+  act = do R.Action<S.DownHistory>:
+    R.Action.checked(Unit, M.require(U32.is_gt(steps, 0), "rollback steps must be at least 1"))
+    ordered : S.History <- R.Action.checked(S.History, S.ordered(xs))
+    state : JournalState <- inspect_journal()
+    rows : R.Rows <- read_journal_rows(state)
+    R.Action.checked(S.DownHistory, down_plan(rows, ordered, downs, steps))
   act(db)

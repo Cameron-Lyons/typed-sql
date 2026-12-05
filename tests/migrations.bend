@@ -254,15 +254,15 @@ def live_schema_ddl() -> String:
 
 def check_pg_nonunique_fk(db: R.Db) -> IO(R.Db):
   match db:
-    case R.SQLite{id}: IO.pure(R.Db, R.SQLite{id})
-    case R.Postgres{conn}:
+    case R.SQLite{id, sp}: IO.pure(R.Db, R.SQLite{id, sp})
+    case R.Postgres{conn, cache, sp}:
       act = do R.Action<U32>:
         R.command("CREATE TABLE ddl_bad_nonunique_p (code TEXT NOT NULL)")
         R.command("CREATE INDEX ddl_bad_nonunique_idx ON ddl_bad_nonunique_p (code ASC)")
         R.command("CREATE TABLE ddl_bad_nonunique_c (code TEXT REFERENCES ddl_bad_nonunique_p (code))")
         return 0
       do IO<R.Db>:
-        r : R.Outcome<U32> <- R.transaction(U32, act, R.Postgres{conn})
+        r : R.Outcome<U32> <- R.transaction(U32, act, R.Postgres{conn, cache, sp})
         fails(U32, r, "unique")
 
 def ok_rows(r: R.Outcome<R.Rows>) -> IO(R.Db):
@@ -732,6 +732,108 @@ def pg_open_temp(cfg: R.PgConfig) -> IO(R.Db):
     db : R.Db <- must_open(R.open_postgres_config(cfg))
     must_run(db, "", "SET search_path TO pg_temp", Nil{}, 0)
 
+def expect_down_dry(r: R.Outcome<S.DownHistory>, check_fn: S.DownHistory -> Bool, message: String) -> IO(R.Db):
+  match r:
+    case R.Good{db, plan}:
+      do IO<R.Db>:
+        assert(check_fn(plan), message)
+        return db
+    case R.Bad{db, e}:
+      do IO<R.Db>:
+        R.close(db)
+        IO.die(R.Db, 1, e)
+    case R.Disconnected{e}: IO.die(R.Db, 1, e)
+
+def down_plan_empty(xs: S.DownHistory) -> Bool:
+  match xs:
+    case Nil{}: True{}
+    case _: False{}
+
+def down_plan_three(xs: S.DownHistory) -> Bool:
+  match xs:
+    case [S.DownMigration{3, _, d3, _}]: String.eq(d3, "3_d3.down.sql")
+    case _: False{}
+
+def down_plan_three_two(xs: S.DownHistory) -> Bool:
+  match xs:
+    case [S.DownMigration{3, _, d3, _}, S.DownMigration{2, _, d2, _}]:
+      String.eq(d3, "3_d3.down.sql") && String.eq(d2, "2_d2.down.sql")
+    case _: False{}
+
+def down_status_two_applied(entries: Mig.Statuses) -> Bool:
+  match entries:
+    case [Mig.StatusEntry{1, _, Mig.Applied{_}},
+          Mig.StatusEntry{2, _, Mig.Applied{_}},
+          Mig.StatusEntry{3, _, Mig.Pending{}}]: True{}
+    case _: False{}
+
+def down_status_one_applied(entries: Mig.Statuses) -> Bool:
+  match entries:
+    case [Mig.StatusEntry{1, _, Mig.Applied{_}},
+          Mig.StatusEntry{2, _, Mig.Pending{}},
+          Mig.StatusEntry{3, _, Mig.Pending{}}]: True{}
+    case _: False{}
+
+def exercise_down_steps(db: R.Db, +all_up: S.History, +downs: Mig.DownMap, +bad_downs: Mig.DownMap) -> IO(R.Db):
+  do IO<R.Db>:
+    # Missing .down.sql for step 3 fails both dry-run and real down without modifying DB
+    dr_miss : R.Outcome<S.DownHistory> <- Mig.down_dry_run(all_up, downs, 3, db)
+    d1 : R.Db <- fails(S.DownHistory, dr_miss, "missing down migration file: 1_d1.down.sql")
+    dn_miss : R.Outcome<U32> <- Mig.down(all_up, downs, 3, d1)
+    d2 : R.Db <- fails(U32, dn_miss, "missing down migration file: 1_d1.down.sql")
+    d3 : R.Db <- expect_count_sql(d2, "SELECT CAST(COUNT(*) AS TEXT) FROM down_items", "2", "failed missing down must keep rows")
+    # Dry-run 1 and 2 steps in reverse order without mutating DB
+    dr1 : R.Outcome<S.DownHistory> <- Mig.down_dry_run(all_up, downs, 1, d3)
+    d4 : R.Db <- expect_down_dry(dr1, down_plan_three, "down dry_run 1 must list 3_d3.down.sql")
+    dr2 : R.Outcome<S.DownHistory> <- Mig.down_dry_run(all_up, downs, 2, d4)
+    d5 : R.Db <- expect_down_dry(dr2, down_plan_three_two, "down dry_run 2 must list 3 then 2")
+    # Failing statement in multi-step down rolls back the entire down batch atomically
+    dn_fail : R.Outcome<U32> <- Mig.down(all_up, bad_downs, 2, d5)
+    d6 : R.Db <- fails(U32, dn_fail, "2_d2.down.sql")
+    d7 : R.Db <- expect_count_sql(d6, "SELECT CAST(COUNT(*) AS TEXT) FROM down_items", "2", "atomic rollback of failed down batch")
+    d8 : R.Db <- expect_count_sql(d7, "SELECT CAST(COUNT(*) AS TEXT) FROM _bend_migrations", "3", "journal unchanged after failed down batch")
+    # Roll back 1 step -> status -> re-apply -> roll back 2 steps -> status -> re-apply
+    dn1 : R.Outcome<U32> <- Mig.down(all_up, downs, 1, d8)
+    d9 : R.Db <- counts(dn1, 1)
+    d10 : R.Db <- expect_count_sql(d9, "SELECT CAST(COUNT(*) AS TEXT) FROM down_items", "1", "down 1 removes row from step 3")
+    st1 : R.Outcome<Mig.Statuses> <- Mig.status(all_up, d10)
+    d11 : R.Db <- expect_status(st1, down_status_two_applied, "status after down 1 must show 3 pending")
+    re1 : R.Outcome<U32> <- Mig.apply(all_up, d11)
+    d12 : R.Db <- counts(re1, 1)
+    dn2 : R.Outcome<U32> <- Mig.down(all_up, downs, 2, d12)
+    d13 : R.Db <- counts(dn2, 2)
+    d14 : R.Db <- expect_count_sql(d13, "SELECT CAST(COUNT(*) AS TEXT) FROM down_items", "0", "down 2 removes rows from steps 3 and 2")
+    st2 : R.Outcome<Mig.Statuses> <- Mig.status(all_up, d14)
+    d15 : R.Db <- expect_status(st2, down_status_one_applied, "status after down 2 must show 2 and 3 pending")
+    re2 : R.Outcome<U32> <- Mig.apply(all_up, d15)
+    d16 : R.Db <- counts(re2, 2)
+    expect_count_sql(d16, "SELECT CAST(COUNT(*) AS TEXT) FROM down_items", "2", "re-applying after down 2 restores both rows")
+
+def exercise_down(db: R.Db) -> IO(Unit):
+  do IO<Unit>:
+    +m1 : S.Migration <- F.checked(S.Migration, "d1", S.parse("1_d1.sql", "CREATE TABLE down_items(id BIGINT PRIMARY KEY, name TEXT NOT NULL);"))
+    +m2 : S.Migration <- F.checked(S.Migration, "d2", S.parse("2_d2.sql", "INSERT INTO down_items VALUES (1, 'one');"))
+    +m3 : S.Migration <- F.checked(S.Migration, "d3", S.parse("3_d3.sql", "INSERT INTO down_items VALUES (2, 'two');"))
+    +dm2 : S.DownMigration <- F.checked(S.DownMigration, "dm2", S.parse_down("2_d2.sql", "DELETE FROM down_items WHERE id = 1;"))
+    +dm3 : S.DownMigration <- F.checked(S.DownMigration, "dm3", S.parse_down("3_d3.sql", "DELETE FROM down_items WHERE id = 2;"))
+    +dm2_bad : S.DownMigration <- F.checked(S.DownMigration, "dm2_bad", S.parse_down("2_d2.sql", "DROP TABLE nonexistent_down_table;"))
+    +all_up : S.History = [m1, m2, m3]
+    +downs : Mig.DownMap = Mig.down_map_from_list([dm2, dm3])
+    +bad_downs : Mig.DownMap = Mig.down_map_from_list([dm2_bad, dm3])
+    # Fresh DB: 0 rolled back without creating _bend_migrations; steps=0 rejected
+    z_step : R.Outcome<U32> <- Mig.down(all_up, downs, 0, db)
+    d0 : R.Db <- fails(U32, z_step, "at least 1")
+    dr0 : R.Outcome<S.DownHistory> <- Mig.down_dry_run(all_up, downs, 1, d0)
+    d1 : R.Db <- expect_down_dry(dr0, down_plan_empty, "fresh DB down_dry_run must be empty")
+    d2 : R.Db <- check_journal(d1, Mig.JournalMissing{}, "fresh DB down_dry_run must not create _bend_migrations")
+    dn0 : R.Outcome<U32> <- Mig.down(all_up, downs, 1, d2)
+    d3 : R.Db <- counts(dn0, 0)
+    d4 : R.Db <- check_journal(d3, Mig.JournalMissing{}, "fresh DB down must not create _bend_migrations")
+    ap : R.Outcome<U32> <- Mig.apply(all_up, d4)
+    d5 : R.Db <- counts(ap, 3)
+    d6 : R.Db <- exercise_down_steps(d5, all_up, downs, bad_downs)
+    R.close(d6)
+
 def run(args: List<String>) -> IO(Unit):
   match args:
     case [_]:
@@ -740,6 +842,8 @@ def run(args: List<String>) -> IO(Unit):
         exercise(db)
         legacy_db : R.Db <- must_open(R.open_sqlite(":memory:"))
         exercise_legacy(legacy_db)
+        down_db : R.Db <- must_open(R.open_sqlite(":memory:"))
+        exercise_down(down_db)
         sqlite_concurrent_tests()
         IO.print("migration tests passed")
     case [_, port, user, db]:
@@ -749,6 +853,8 @@ def run(args: List<String>) -> IO(Unit):
         exercise(main_db)
         legacy_db : R.Db <- pg_open_temp(cfg)
         exercise_legacy(legacy_db)
+        down_db : R.Db <- pg_open_temp(cfg)
+        exercise_down(down_db)
         pg_concurrent_tests(cfg)
         IO.print("migration tests passed")
     case _: IO.die(Unit, 1, "usage: migrations [LOCAL_PG_PORT USER DATABASE]")

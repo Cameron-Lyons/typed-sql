@@ -280,3 +280,22 @@ def ordered(xs: History) -> M.Checked(History):
   do M.Checked<History>:
     unique(all, 0)
     return all
+
+type DownMigration is Data:
+  DownMigration{version: U32, name: String, down_name: String, statements: Strings}
+
+def DownHistory() -> Data:
+  List<&2, DownMigration>
+
+def is_down_file(name: String) -> Bool:
+  String.ends_with(name, ".down.sql")
+
+def down_name(up_name: String) -> String:
+  String.reverse(String.drop(String.reverse(up_name), 4n)) ++ ".down.sql"
+
+def parse_down(+up_name: String, +source: String) -> M.Checked(DownMigration):
+  do M.Checked<DownMigration>:
+    v : U32 <- numbered_parts(String.split(up_name, '_'))
+    +stmts : Strings <- split_chars(M.strip_bom(source), SplitScan{SqlPlain{}, "", Nil{}})
+    M.require(Bool.not(List.is_empty(&2, String, stmts)), "empty down migration")
+    return DownMigration{v, up_name, down_name(up_name), stmts}
