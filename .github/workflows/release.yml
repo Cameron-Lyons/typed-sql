@@ -148,6 +148,7 @@ jobs:
           gh release create "$RELEASE_TAG" \
             dist/typed-sql-*.tar.gz \
             dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "$RELEASE_TAG" \
             --generate-notes
