@@ -182,7 +182,7 @@ jobs:
             docker rm -f typed-sql-pg-tls >/dev/null 2>&1 || true
             sudo rm -f /usr/local/share/ca-certificates/typed-sql-ci.crt
             sudo update-ca-certificates >/dev/null 2>&1 || true
-            rm -rf "$tls_dir"
+            sudo rm -rf "$tls_dir"
           }
           trap cleanup EXIT
 
