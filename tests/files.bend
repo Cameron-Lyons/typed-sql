@@ -46,7 +46,7 @@ def main() -> IO(Unit):
     ensure(String.is_empty(empty), "empty file")
     IO.try(Unit, Fs.remove(path))
     IO.try(Unit, Fs.remove(dir))
-    ensure(decoded(F.package_prefix("typed-sql@0.1.0.0"), "typed-sql@0.1.0.0/"), "valid 4-part package")
+    ensure(decoded(F.package_prefix("cameron-lyons-typed-sql@0.1.0.0"), "cameron-lyons-typed-sql@0.1.0.0/"), "valid 4-part package")
     ensure(decoded(F.package_prefix("a-9@0.0.0.0"), "a-9@0.0.0.0/"), "valid minimal package")
     ensure(decoded(F.package_prefix(String.repeat("a", 64n) ++ "@10.20.30.40"), String.repeat("a", 64n) ++ "@10.20.30.40/"), "64-char package name")
     ensure(decoded(F.package_prefix("0x0123456789abcdef0123456789abcdef"), "0x0123456789abcdef0123456789abcdef/"), "valid hash package")

@@ -1,9 +1,9 @@
 # Package entry for publishing to BendHub:
-#   bend package.bend --publish typed-sql@0.1.0.0
+#   bend package.bend --publish cameron-lyons-typed-sql@0.1.0.0
 # Ships every library module imported here, including runtime.bend and decode.bend.
 # Consumers import modules directly, for example:
-#   import typed-sql@0.1.0.0/runtime.bend as R
-#   import typed-sql@0.1.0.0/decode.bend as D
+#   import cameron-lyons-typed-sql@0.1.0.0/runtime.bend as R
+#   import cameron-lyons-typed-sql@0.1.0.0/decode.bend as D
 import Base
 import ./model.bend as Model
 import ./lexer.bend as Lexer

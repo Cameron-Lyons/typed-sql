@@ -95,11 +95,11 @@ typed-sql generate schema.sql queries generated.bend /path/to/typed-sql
 # Fail if the checked-in generated module is stale; never rewrite it.
 typed-sql generate --check schema.sql queries generated.bend /path/to/typed-sql
 # Emit portable BendHub package imports (BendHub uses 4-part versions like 0.1.0.0, or 0x<hex>).
-typed-sql generate --package typed-sql@0.1.0.0 schema.sql queries generated.bend
-typed-sql generate --check --package typed-sql@0.1.0.0 schema.sql queries generated.bend
+typed-sql generate --package cameron-lyons-typed-sql@0.1.0.0 schema.sql queries generated.bend
+typed-sql generate --check --package cameron-lyons-typed-sql@0.1.0.0 schema.sql queries generated.bend
 ```
 
-`package.bend` at the repository root imports all library modules (`runtime.bend`, `decode.bend`, `migrations.bend`, `scripts.bend`, etc.) as the entry point for BendHub publishing (`bend package.bend --publish typed-sql@0.1.0.0`; note BendHub requires four-part versions such as `0.1.0.0`, while Git tags and `--version` use `v0.1.0` / `0.1.0`).
+`package.bend` at the repository root imports all library modules (`runtime.bend`, `decode.bend`, `migrations.bend`, `scripts.bend`, etc.) as the entry point for BendHub publishing (`bend package.bend --publish cameron-lyons-typed-sql@0.1.0.0`; note BendHub requires four-part versions such as `0.1.0.0`, while Git tags and `--version` use `v0.1.0` / `0.1.0`).
 
 ## Compose transactions
 

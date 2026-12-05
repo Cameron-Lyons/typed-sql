@@ -4,7 +4,7 @@ All notable changes to `typed-sql` are documented in this file.
 
 ## [0.1.0] - 2026-12-04
 
-Initial release of `typed-sql` for Bend 2 (tested with Bend 2.0.40; BendHub package version `0.1.0.0`).
+Initial release of `typed-sql` for Bend 2 (tested with Bend 2.0.40; BendHub package `cameron-lyons-typed-sql@0.1.0.0`).
 
 ### Added
 - Offline SQL schema parser and typed query checker (`model.bend`, `lexer.bend`, `schema.bend`, `binding.bend`, `checker.bend`) covering `CREATE TABLE`, `CREATE [UNIQUE] INDEX`, foreign keys with referential actions, single-table `SELECT` / `INSERT` / `UPDATE` / `DELETE`, `RETURNING`, `DISTINCT`, `ORDER BY` with `NULLS FIRST`/`NULLS LAST`, `LIMIT`/`OFFSET`, `IN`, `BETWEEN`, and `LIKE ... ESCAPE`.

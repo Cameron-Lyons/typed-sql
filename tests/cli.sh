@@ -58,9 +58,9 @@ expect_usage check "$schema"
 expect_usage generate --check "$schema" queries
 expect_usage generate --check --check "$schema" queries "$output"
 expect_usage generate --package
-expect_usage generate --package typed-sql@0.1.0.0 "$schema" queries
-expect_usage generate --package typed-sql@0.1.0.0 --package typed-sql@0.1.0.0 "$schema" queries "$output"
-expect_usage generate --package typed-sql@0.1.0.0 "$schema" queries "$output" "$lib"
+expect_usage generate --package cameron-lyons-typed-sql@0.1.0.0 "$schema" queries
+expect_usage generate --package cameron-lyons-typed-sql@0.1.0.0 --package cameron-lyons-typed-sql@0.1.0.0 "$schema" queries "$output"
+expect_usage generate --package cameron-lyons-typed-sql@0.1.0.0 "$schema" queries "$output" "$lib"
 expect_usage generate --check "$schema" queries "$output" "$lib" extra
 expect_usage migrate sqlite catalog.db
 expect_usage migrate postgres migrations extra
@@ -97,11 +97,11 @@ test "$before" = "$(ls -ldin "$output")"
 mkdir -p "$tmp/install.0.1.0" "$tmp/out.v0.1.0"
 cp "$lib/typed-sql" "$tmp/install.0.1.0/typed-sql"
 pkg_out="$tmp/out.v0.1.0/queries.bend"
-"$tmp/install.0.1.0/typed-sql" generate --package typed-sql@0.1.0.0 "$schema" queries "$pkg_out"
-grep -Fxq 'import typed-sql@0.1.0.0/runtime.bend as R' "$pkg_out"
-grep -Fxq 'import typed-sql@0.1.0.0/decode.bend as D' "$pkg_out"
-"$tmp/install.0.1.0/typed-sql" generate --check --package typed-sql@0.1.0.0 "$schema" queries "$pkg_out"
-"$tmp/install.0.1.0/typed-sql" generate --package typed-sql@0.1.0.0 --check "$schema" queries "$pkg_out"
+"$tmp/install.0.1.0/typed-sql" generate --package cameron-lyons-typed-sql@0.1.0.0 "$schema" queries "$pkg_out"
+grep -Fxq 'import cameron-lyons-typed-sql@0.1.0.0/runtime.bend as R' "$pkg_out"
+grep -Fxq 'import cameron-lyons-typed-sql@0.1.0.0/decode.bend as D' "$pkg_out"
+"$tmp/install.0.1.0/typed-sql" generate --check --package cameron-lyons-typed-sql@0.1.0.0 "$schema" queries "$pkg_out"
+"$tmp/install.0.1.0/typed-sql" generate --package cameron-lyons-typed-sql@0.1.0.0 --check "$schema" queries "$pkg_out"
 hash_out="$tmp/out.v0.1.0/hashed.bend"
 "$tmp/install.0.1.0/typed-sql" generate --package 0x0123456789abcdef0123456789abcdef "$schema" queries "$hash_out"
 grep -Fxq 'import 0x0123456789abcdef0123456789abcdef/runtime.bend as R' "$hash_out"
