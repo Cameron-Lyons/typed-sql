@@ -103,7 +103,6 @@ def main() -> IO(Unit):
     bound_query(bounded)
     inserted : M.Query <- unwrap(M.Query, C.query(s, "batch", "INSERT INTO items (id, memo, active) VALUES (:first, :memo, TRUE), (:second, :memo, FALSE) RETURNING id"))
     inserted_query(inserted)
-    # LEFT JOIN promotes right-side NOT NULL columns (notes.memo) to nullable!
     lj : M.Query <- unwrap(M.Query, C.query(s, "lj",
       "SELECT i.id, n.memo AS note_memo, t.label FROM items AS i LEFT JOIN notes n ON n.item_id = i.id LEFT OUTER JOIN tags AS t ON t.item_id = i.id WHERE i.active = TRUE ORDER BY i.id"))
     check_columns(lj, [
@@ -111,14 +110,12 @@ def main() -> IO(Unit):
       M.Field{"note_memo", M.SqlText{}, True{}},
       M.Field{"label", M.SqlText{}, True{}}
     ], "LEFT JOIN must promote right-side columns to nullable")
-    # INNER JOIN keeps NOT NULL columns non-null!
     ij : M.Query <- unwrap(M.Query, C.query(s, "ij",
       "SELECT i.id, n.memo AS note_memo FROM items i INNER JOIN notes n ON n.item_id = i.id"))
     check_columns(ij, [
       M.Field{"id", M.SqlInt{}, False{}},
       M.Field{"note_memo", M.SqlText{}, False{}}
     ], "INNER JOIN preserves non-null columns")
-    # Aggregates + GROUP BY + HAVING exact types & nullability
     +agg : M.Query <- unwrap(M.Query, C.query(s, "agg",
       "SELECT active, COUNT(*) AS total, COUNT(DISTINCT memo) AS uniq_memo, SUM(id) AS sum_id, AVG(score) AS avg_score, MIN(price) AS min_price, MAX(created_on) AS max_day FROM items GROUP BY active HAVING COUNT(*) >= :min_cnt AND AVG(score) > :min_avg ORDER BY total DESC"))
     check_columns(agg, [
@@ -134,21 +131,18 @@ def main() -> IO(Unit):
       M.Field{"min_cnt", M.SqlInt{}, False{}},
       M.Field{"min_avg", M.SqlReal{}, True{}}
     ], "HAVING aggregate parameter types")
-    # UNION unifies nullability (items.memo nullable + notes.memo non-null -> nullable!)
     un : M.Query <- unwrap(M.Query, C.query(s, "un",
       "SELECT id, memo FROM items UNION ALL SELECT item_id, memo FROM notes ORDER BY id DESC LIMIT :n"))
     check_columns(un, [
       M.Field{"id", M.SqlInt{}, False{}},
       M.Field{"memo", M.SqlText{}, True{}}
     ], "UNION nullability unification")
-    # CTE + correlated scalar subquery projection (always nullable)
     cte_q : M.Query <- unwrap(M.Query, C.query(s, "cte_q",
       "WITH active_items (aid, ascore) AS (SELECT id, score FROM items WHERE active = TRUE) SELECT a.aid, (SELECT COUNT(*) FROM tags t WHERE t.item_id = a.aid) AS tag_count FROM active_items a ORDER BY a.aid"))
     check_columns(cte_q, [
       M.Field{"aid", M.SqlInt{}, False{}},
       M.Field{"tag_count", M.SqlInt{}, True{}}
     ], "CTE + scalar subquery projection types")
-    # ON CONFLICT DO UPDATE with excluded.* + RETURNING
     ups : M.Query <- unwrap(M.Query, C.query(s, "ups",
       "INSERT INTO items (id, memo, active, score) VALUES (:id, :memo, :active, :score) ON CONFLICT (id) DO UPDATE SET memo = COALESCE(excluded.memo, memo), score = items.score + excluded.score WHERE items.active = TRUE RETURNING id, memo, score"))
     check_columns(ups, [
@@ -171,7 +165,6 @@ def main() -> IO(Unit):
       "DELETE FROM items WHERE id BETWEEN :lo AND :hi OR (active = FALSE AND memo NOT LIKE :pattern)",
       "INSERT INTO notes (active) VALUES (TRUE), (FALSE), (NULL) RETURNING memo",
       "INSERT INTO notes DEFAULT VALUES RETURNING *",
-      # Wave 1 new SQL features:
       "SELECT * FROM items WHERE id IN (SELECT id FROM items)",
       "SELECT * FROM items WHERE id NOT IN (SELECT item_id FROM tags WHERE label = :lbl)",
       "SELECT i.id FROM items i WHERE EXISTS (SELECT 1 FROM tags t WHERE t.item_id = i.id)",
@@ -215,7 +208,6 @@ def main() -> IO(Unit):
       "INSERT INTO items (id, active) VALUES ((1), TRUE)", "INSERT INTO items (id, id, active) VALUES (1, 2, TRUE)",
       "INSERT INTO items (id, active) VALUES", "INSERT INTO items DEFAULT VALUES",
       "INSERT INTO notes DEFAULT VALUES, DEFAULT VALUES",
-      # Wave 1 negative tests: JOINs, aggregates, GROUP BY/HAVING, ON CONFLICT, UNION, CTEs, subqueries, new types
       "SELECT memo FROM items INNER JOIN notes ON notes.item_id = items.id",
       "SELECT i.id FROM items i RIGHT JOIN notes n ON n.item_id = i.id",
       "SELECT i.id FROM items i FULL JOIN notes n ON n.item_id = i.id",

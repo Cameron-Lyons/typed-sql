@@ -1,4 +1,3 @@
-# Deterministic seeded fuzz and property suite (pure; passes --check-only).
 import Base
 import ../model.bend as M
 import ../lexer.bend as L
@@ -48,8 +47,6 @@ def nth_str(xs: List<&2, String>, idx: Nat, fallback: String) -> String:
     case _ <> rest 1n+k: nth_str(rest, k, fallback)
     case Nil{} _: fallback
 
-# ---- 1. SQL Lexer fuzzing
-
 def lex_chunk(+k: U32) -> String:
   nth_str([
     "SELECT ", "FROM ", "WHERE ", "JOIN ", "LEFT ", "GROUP BY ", "HAVING ",
@@ -84,8 +81,6 @@ def lex_adversarial_ok() -> Bool:
     && is_fail(L.Tokens, L.tokenize("SELECT 1 -- cr\r"))
     && is_fail(L.Tokens, L.tokenize("SELECT " ++ SCon{Chr{0}, "1"}))
     && is_done(L.Tokens, L.tokenize("SELECT 'it''s; -- not comment' /* ok */ FROM t"))
-
-# ---- 2. Schema parser & ALTER TABLE migration replay fuzzing
 
 def type_decl(k: U32) -> String:
   nth_str([
@@ -161,8 +156,6 @@ def schema_adversarial_ok() -> Bool:
     && is_fail(M.Schema, Sch.parse("CREATE TABLE a (id BIGINT DEFAULT 'not-an-int');"))
     && is_fail(M.Schema, Sch.parse("CREATE TABLE a (id BIGINT REFERENCES missing(id));"))
 
-# ---- 3. Query checker & codegen fuzzing
-
 def fuzz_base_ddl() -> String:
   "CREATE TABLE users (id BIGINT PRIMARY KEY NOT NULL, email TEXT NOT NULL UNIQUE, score DOUBLE PRECISION NOT NULL, bio TEXT, active BOOLEAN NOT NULL, created DATE NOT NULL, payload BLOB, meta JSONB NOT NULL);\n"
     ++ "CREATE TABLE orders (id BIGINT PRIMARY KEY NOT NULL, user_id BIGINT NOT NULL REFERENCES users(id), amount NUMERIC(12, 2) NOT NULL, qty BIGINT NOT NULL, note TEXT, placed TIMESTAMP NOT NULL, updated TIMESTAMPTZ);\n"
@@ -215,7 +208,6 @@ def fuzz_queries_with_schema(+schema: M.Schema) -> Bool:
     "SELECT u.id, (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS order_cnt FROM users u WHERE u.id IN (SELECT user_id FROM orders WHERE qty >= :min_q) AND EXISTS (SELECT 1 FROM orders o2 WHERE o2.user_id = u.id) ORDER BY u.id ASC")
   q_subq_not = C.query(schema, "q_subq_not",
     "SELECT u.id FROM users u WHERE u.id NOT IN (SELECT user_id FROM orders) AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)")
-  # Adversarial invalid queries that MUST fail cleanly
   bad_ambig = C.query(schema, "bad1", "SELECT id FROM users INNER JOIN orders ON orders.user_id = users.id")
   bad_gb = C.query(schema, "bad2", "SELECT user_id, note, COUNT(*) FROM orders GROUP BY user_id")
   bad_union_cnt = C.query(schema, "bad3", "SELECT id, email FROM users UNION SELECT id FROM orders")
@@ -263,8 +255,6 @@ def query_fuzz_of(parsed: M.Checked(M.Schema)) -> Bool:
 
 def query_fuzz_ok() -> Bool:
   query_fuzz_of(Sch.parse(fuzz_base_ddl()))
-
-# ---- 4. DATABASE_URL parser fuzz & property tests
 
 def url_matches(r: M.Checked(Url.PgUrl), host: String, port: U32, tls: Bool, user: String, pass: String, db: String, ms: U32, is_unix: Bool) -> Bool:
   match r:
@@ -370,8 +360,6 @@ def url_junk_go(n: Nat, +seed: U32) -> Bool:
       len = U32.to_nat(((rng_mod(s1, 10) + 1 : U32)))
       raw = Pair.snd(U32, String, build_url_junk(len, s1, ""))
       decided(Url.PgUrl, Url.parse(raw)) && url_junk_go(rest, rng_next(s1))
-
-# ---- 5. Decode & Scripts property fuzzing
 
 def int_rt_of(r: D.Checked(D.I64), s: String) -> Bool:
   match r:

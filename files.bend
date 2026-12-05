@@ -88,8 +88,6 @@ def read_chunk_pair(pair: File & Result<&1, &1, U32 & String, List<&2, U32>>,
   (file, data) = pair
   (file, read_chunk(data, size, remaining, state))
 
-# Keep only one 64 KiB byte chunk alongside the decoded text. The UTF-8
-# continuation state crosses chunk boundaries; short reads fail atomically.
 def read_chunks(fuel: Nat, +path: String, progress: File & M.Checked(Reading)) -> IO(String):
   match fuel progress:
     case _ Tuple{file, Fail{why}}:
@@ -214,8 +212,6 @@ def written(tmp: String, out: String, pair: File & Result<&1, &1, U32 & String, 
     File.close(file)
     write_result(tmp, out, wr)
 
-# Create the temporary file exclusively in the destination directory. Readers
-# see the previous complete module until the successful rename.
 def replace(+out: String, contents: String) -> IO(Unit):
   do IO<Unit>:
     salt : U32 <- IO.try(U32, IO.random_u32())
@@ -321,7 +317,6 @@ def package_parts(parts: Strings) -> Bool:
     case [name, ver]: package_name(name) && version_parts(String.split(ver, '.'))
     case _: False{}
 
-# Matches Bend 2.0.40's package import grammar: <name>@<a>.<b>.<c>.<d> or 0x<lowercase-hex>.
 def valid_package(+pkg: String) -> Bool:
   package_hash(pkg) || package_parts(String.split(pkg, '@'))
 
@@ -375,8 +370,6 @@ def executable_info(info: Result<&1, &1, U32 & String, Fs.Info>, +path: String) 
         return executable_status(response)
     case _: IO.pure(Bool, False{})
 
-# Search PATH in Bend, preserving empty entries (the current directory), and
-# pass literal arguments to the small OS utilities; no shell parses user paths.
 def find_command(paths: Strings, +program: String) -> IO(String):
   match paths:
     case Nil{}: IO.die(String, 1, program ++ ": executable not found in PATH")

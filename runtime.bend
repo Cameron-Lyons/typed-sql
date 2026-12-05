@@ -99,8 +99,8 @@ def clear_pg_cache(db: Db) -> Db:
     case SQLite{id, sp}: SQLite{id, sp}
     case Postgres{conn, cache, sp}: Postgres{conn, reset_pg_cache(cache), sp}
 
-# Bad returns the live connection, so its owner can roll back a transaction.
-# The Postgres driver closes the connection on a transport/protocol failure.
+# Bad returns the live connection so the caller can roll back a transaction.
+# The PostgreSQL driver closes the connection on transport or protocol failure.
 type Outcome<-A: Data> is Type:
   Good{db: Db, value: A}
   Bad{db: Db, message: String}
@@ -286,7 +286,7 @@ def output_width(output: Output) -> Nat:
     case Discard{}: 0n
 
 # The first row provides the result shape. With no rows, the SQLite driver has
-# no column metadata to inspect. Width zero is the command/unchecked-row mode.
+# no column metadata to inspect. Width zero skips column-count verification.
 def check_width_count(ready: Bool, width: Nat, stmt: U32) -> SqlIO(Unit):
   match ready width:
     case True{} 1n+w:
@@ -349,8 +349,6 @@ def sqlite_prepared(r: Result<&1, &1, U32 & String, U32>, db: U32, sp: U32, para
         result : Result<&1, &1, U32 & String, Rows> <- execute_stmt(stmt, params, output)
         finalized : Result<&1, &1, U32 & String, Unit> <- S.stmt.finalize(stmt)
         return sqlite_finished(result, finalized, db, sp)
-
-# ---- PostgreSQL encoding, OID validation, and prepared-statement caching
 
 def pg_param_blob(ok: Bool, bs: List<&2, U32>) -> Result<&1, &1, String, Maybe<&1, Bytes.Bytes>>:
   match ok:
@@ -511,7 +509,6 @@ def pg_send_collect(conn: Pg.Conn, payload: Bytes.Bytes) -> IO(Result<&1, &1, Pg
     m : Result<&1, &1, Pg.Failure, Pg.Conn & Codec.Back> <- Pg.reply(s)
     Pg.collect(Nat.mul(65536n, 65536n), Pg.absorbed(Pg.Acc{Nil{}, Nil{}, Bytes.new(0), None{}}, m))
 
-# First execution of a cached SQL statement: Parse(name) + Bind(name) + Describe(P) + Execute + Sync.
 def pg_prepare_bytes(+stmt_name: String, sql_bytes: String, params: List<&1, Maybe<&1, Bytes.Bytes>>) -> Bytes.Bytes:
   Bytes.concat([
     Codec.encode(Codec.Parse{Pg.bytes(stmt_name), Pg.bytes(sql_bytes), Nil{}}),
@@ -520,7 +517,6 @@ def pg_prepare_bytes(+stmt_name: String, sql_bytes: String, params: List<&1, May
     Codec.encode(Codec.Execute{Bytes.new(0), 0}),
     Codec.encode(Codec.Sync{})])
 
-# Subsequent executions of a cached SQL statement: Bind(name) + Execute + Sync (no Parse/Describe).
 def pg_exec_prepared_bytes(+stmt_name: String, params: List<&1, Maybe<&1, Bytes.Bytes>>) -> Bytes.Bytes:
   Bytes.concat([
     Codec.encode(Codec.Bind{Bytes.new(0), Pg.bytes(stmt_name), Nil{}, params, Nil{}}),
@@ -689,8 +685,6 @@ def query_typed(sqlite_sql: String, postgres_sql: String, params: Params, types:
 def command(sql: String) -> Action(Unit):
   db => discard(db, sql)
 
-# ---- Transactions and savepoints
-
 def pg_begin(idle: Bool, conn: Pg.Conn, cache: PgCache, sp: U32, context: String) -> IO(Outcome<Rows>):
   match idle:
     # A migrator waiting for the lock needs a fresh snapshot to read history.
@@ -773,7 +767,6 @@ def transaction_started(-A: Data, result: Outcome<Rows>, action: Action(A)) -> I
       do IO<Outcome<A>>:
         result : Outcome<A> <- action(db)
         transaction_finished(A, result)
-    # A failed BEGIN does not grant ownership of an existing transaction.
     case Bad{db, reason}: IO.pure(Outcome<A>, Bad{db, reason})
     case Disconnected{reason}: IO.pure(Outcome<A>, Disconnected{reason})
 
@@ -869,8 +862,8 @@ def sp_run(-A: Data, ok: Bool, +name: String, action: Action(A), db: Db) -> IO(O
         started : Outcome<Rows> <- run(db, sql, sql, Nil{}, 0)
         sp_started(A, name, started, action)
 
-# Run action inside a named SQL SAVEPOINT. On success it releases the savepoint;
-# on Bad it rolls back to and releases the savepoint, keeping any outer transaction alive.
+# Run action inside a named SQL SAVEPOINT. On success, release the savepoint.
+# On Bad, roll back to and release the savepoint so any outer transaction stays open.
 def savepoint(-A: Data, +name: String, action: Action(A)) -> Action(A):
   db => sp_run(A, valid_savepoint_name(name), name, action, db)
 
@@ -880,8 +873,8 @@ def sp_caught(-A: Data, result: Outcome<A>) -> Outcome<Result<&2, &2, String, A>
     case Bad{db, reason}: Good{db, Fail{reason}}
     case Disconnected{reason}: Disconnected{reason}
 
-# Like savepoint, but captures inner Bad errors as Done/Fail so an outer Action
-# can handle inner rollback and continue committing the outer transaction.
+# Run action inside a named SQL SAVEPOINT and return inner Bad errors as Fail{msg}.
+# The outer Action can handle the rollback and continue committing.
 def try_savepoint(-A: Data, name: String, action: Action(A)) -> Action(Result<&2, &2, String, A>):
   db => IO.bind(Outcome<A>, Outcome<Result<&2, &2, String, A>>, savepoint(A, name, action, db), r =>
     IO.pure(Outcome<Result<&2, &2, String, A>>, sp_caught(A, r)))
@@ -899,7 +892,7 @@ def nested_go(-A: Data, pair: Db & String, action: Action(A)) -> IO(Outcome<A>):
   (db2, name) = pair
   savepoint(A, name, action, db2)
 
-# Auto-named savepoint (`sp_1`, `sp_2`, ...) safe for arbitrary nesting.
+# Run action inside a sequential auto-named savepoint (`sp_1`, `sp_2`, ...).
 def nested(-A: Data, action: Action(A)) -> Action(A):
   db => nested_go(A, next_sp_name(db), action)
 
@@ -907,12 +900,10 @@ def try_nested_go(-A: Data, pair: Db & String, action: Action(A)) -> IO(Outcome<
   (db2, name) = pair
   try_savepoint(A, name, action, db2)
 
-# Auto-named savepoint that returns inner failures as Fail{msg} while preserving
-# the outer transaction.
+# Run action inside a sequential auto-named savepoint and return inner Bad errors
+# as Fail{msg} without aborting the outer transaction.
 def try_nested(-A: Data, action: Action(A)) -> Action(Result<&2, &2, String, A>):
   db => try_nested_go(A, next_sp_name(db), action)
-
-# ---- Opening connections (SQLite, PostgreSQL TCP/TLS, PostgreSQL Unix socket, DATABASE_URL)
 
 def unix_connect(path: String, ms: U32) -> IO(Result<&1, &1, U32 & String, Socket>):
   import "./effs/unix_connect.c"
@@ -939,7 +930,7 @@ def pg_bytea_configured(r: Outcome<Rows>) -> IO(Result<&1, &1, String, Db>):
         return Fail{error}
     case Disconnected{error}: IO.pure(Result<&1, &1, String, Db>, Fail{error})
 
-# The protocol transports SQL, parameters and results as UTF-8, and BYTEA as
+# The protocol transports SQL, parameters, and results as UTF-8, and BYTEA as
 # canonical hex (\x...), including when the server uses other defaults.
 def pg_opened(r: Result<&1, &1, Pg.Failure, Pg.Conn>) -> IO(Result<&1, &1, String, Db>):
   match r:
@@ -952,7 +943,7 @@ def pg_opened(r: Result<&1, &1, Pg.Failure, Pg.Conn>) -> IO(Result<&1, &1, Strin
 type PgConfig is Data:
   PgConfig{host: String, port: U32, tls: Bool, user: String, password: String, database: String, timeout_ms: U32}
 
-# TLS on, 10 s connect/read deadline.
+# Build a PostgreSQL configuration with TLS enabled and a 10 s connect and read deadline.
 def pg_config(host: String, port: U32, user: String, password: String, database: String) -> PgConfig:
   PgConfig{host, port, True{}, user, password, database, 10000}
 
@@ -1058,8 +1049,6 @@ def open_sqlite_with_timeout(path: String, busy_timeout_ms: U32) -> IO(Result<&1
     opened : Result<&1, &1, String, Db> <- open_sqlite(path)
     sqlite_with_timeout(opened, busy_timeout_ms)
 
-# ---- Connection Pool (Chan-backed, safe under IO.fork concurrency)
-
 type PoolSlot is Type:
   EmptySlot{}
   LiveSlot{db: Db}
@@ -1121,7 +1110,7 @@ def open_pool_backend(valid: Bool, +backend: PoolBackend, max_conns: U32) -> IO(
 def open_pool_sqlite_with_timeout(path: String, busy_timeout_ms: U32, +max_conns: U32) -> IO(Result<&1, &1, String, Pool>):
   open_pool_backend(U32.is_gt(max_conns, 0), PoolSqlite{path, busy_timeout_ms}, max_conns)
 
-# Default 5 s busy_timeout so concurrent pooled SQLite writers serialize cleanly.
+# Open a SQLite pool with a 5 s busy_timeout so concurrent writers wait for locks.
 def open_pool_sqlite(path: String, max_conns: U32) -> IO(Result<&1, &1, String, Pool>):
   open_pool_sqlite_with_timeout(path, 5000, max_conns)
 
@@ -1175,8 +1164,8 @@ def pool_borrow_slot(got: Maybe<&1, PoolSlot>, backend: PoolBackend, slots: Chan
     case Some{EmptySlot{}}: pool_borrow_fresh(backend, slots)
     case Some{LiveSlot{db}}: pool_validate_live(db, backend, slots)
 
-# Borrow a connection from the pool, waiting if all max_conns slots are in use.
-# Stale idle Postgres connections are transparently replaced before returning.
+# Borrow a connection from the pool, waiting when all max_conns slots are busy.
+# Close and replace dead idle PostgreSQL connections before returning one.
 def pool_borrow(pool: Pool) -> IO(Result<&1, &1, String, Db>):
   Pool{backend, _, +slots} = pool
   do IO<Result<&1, &1, String, Db>>:
@@ -1188,8 +1177,8 @@ def pool_replaced(r: Result<&1, &1, String, Db>, slots: Chan(PoolSlot)) -> IO(Un
     case Done{db}: pool_put_slot(slots, LiveSlot{db})
     case Fail{_}: pool_put_slot(slots, EmptySlot{})
 
-# Return a slot to the pool after a connection broke (R.Disconnected), opening a
-# fresh replacement connection or returning EmptySlot so capacity is never lost.
+# Restore a pool slot after R.Disconnected. Open a replacement connection, or put
+# back EmptySlot if opening fails so pool capacity does not shrink.
 def pool_discard(pool: Pool) -> IO(Unit):
   Pool{backend, _, slots} = pool
   do IO<Unit>:
@@ -1215,8 +1204,8 @@ def pool_release_pg_rd(r: Codec.Reader & U32, tls: Bool, sock: Socket, key: Stri
     pair : Socket & Bool <- Wire.idle(sock)
     pool_release_pg_pair(pair, pending, tls, rd2, key, ms, status, cache, sp, slots)
 
-# Return a live connection to the pool. Any Postgres connection left inside a
-# transaction, with unread bytes, or closed by the server is closed and replaced.
+# Return a live connection to the pool. Close and replace any PostgreSQL connection
+# left inside a transaction, with unread bytes, or closed by the server.
 def pool_release(pool: Pool, db: Db) -> IO(Unit):
   match pool db:
     case Pool{_, _, slots} SQLite{id, sp}:
@@ -1247,7 +1236,7 @@ def pool_with_borrowed(-A: Data, pool: Pool, action: Action(A), borrowed: Result
         result : Outcome<A> <- action(db)
         pool_with_ran(A, pool, result)
 
-# Borrow a connection, run action, and return or replace the connection safely.
+# Borrow a connection, run action, and release or replace the connection afterward.
 def pool_with(-A: Data, +pool: Pool, action: Action(A)) -> IO(Result<&2, &2, String, A>):
   do IO<Result<&2, &2, String, A>>:
     borrowed : Result<&1, &1, String, Db> <- pool_borrow(pool)
@@ -1271,8 +1260,8 @@ def pool_drain(remaining: Nat, +slots: Chan(PoolSlot)) -> IO(Unit):
         got : Maybe<&1, PoolSlot> <- Chan.recv(PoolSlot, slots)
         pool_drain_go(rest, slots, got)
 
-# Close the pool: wake waiting borrowers and close all idle connections.
-# Any connection currently checked out will be closed when released.
+# Close the pool, wake waiting borrowers, and close all idle connections.
+# Checked-out connections close when released.
 def pool_close(pool: Pool) -> IO(Unit):
   Pool{_, max_conns, +slots} = pool
   do IO<Unit>:

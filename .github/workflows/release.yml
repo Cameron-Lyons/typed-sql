@@ -30,9 +30,9 @@ jobs:
           tar -xzf "$archive" -C "$HOME/.bend" --strip-components=1
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
 
-      # Bend 2.0.40 peaks around 9.3 GiB RAM emitting main.bend to C, exceeding
-      # standard macos-15 runners' 7 GiB RAM. Emit the portable C11 once on Linux
-      # and compile natively on each target OS.
+      # Bend 2.0.40 uses up to 9.3 GiB of RAM when emitting main.bend to C, which
+      # exceeds the 7 GiB limit on macos-15 runners. Emit portable C11 once on
+      # Linux and compile it natively on each target OS.
       - name: Emit portable C for CLI
         run: |
           bend main.bend -o "$RUNNER_TEMP/typed-sql.c"

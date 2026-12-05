@@ -1,5 +1,4 @@
 #!/bin/sh
-# Run with an existing typed-sql binary, or build one from the current checkout.
 set -eu
 
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd -P)
@@ -111,8 +110,6 @@ cp "$output" "$tmp/expected.bend"
 PWD=/stale typed-sql generate "$schema" queries "$output" "$lib"
 cmp "$tmp/expected.bend" "$output"
 
-# Verification is suitable for CI: it detects stale or missing output without
-# replacing the module or creating a missing one.
 touch -t 200001010000 "$output"
 before=$(ls -ldin "$output")
 typed-sql generate --check "$schema" queries "$output"
@@ -121,7 +118,6 @@ typed-sql generate --check migrations queries "$output"
 typed-sql generate --check migrations queries "$output" "$lib"
 test "$before" = "$(ls -ldin "$output")"
 
-# Migrations directory replay handles ALTER TABLE evolution (ADD/RENAME/DROP COLUMN, RENAME TO).
 mkdir -p evolved-migrations evolved-queries
 cat >evolved-migrations/001_init.sql <<'SQL'
 CREATE TABLE items_v1 (id BIGINT PRIMARY KEY NOT NULL, old_name TEXT NOT NULL, obsolete TEXT);
@@ -143,8 +139,6 @@ printf '%s\n' 'SELECT obsolete FROM items_v2;' >evolved-queries/bad_dropped.sql
 expect_error 'unknown column' typed-sql check evolved-migrations evolved-queries
 rm evolved-queries/bad_dropped.sql generated/evolved.bend
 
-# BendHub --package mode emits portable package imports without needing local
-# runtime files or importable directory names in the install/output paths.
 mkdir -p "$tmp/install.1.0.0" "$tmp/out.v1.0.0"
 cp "$lib/typed-sql" "$tmp/install.1.0.0/typed-sql"
 pkg_out="$tmp/out.v1.0.0/queries.bend"
@@ -161,7 +155,6 @@ grep -Fxq 'import 0x0123456789abcdef0123456789abcdef/decode.bend as D' "$hash_ou
 for bad_pkg in 'typed-sql@0.1.0' 'Bad@0.1.0.0' '0x' '0xABCDEF' 'typed-sql@0.1.0.0/sub'; do
     expect_error 'BendHub package' typed-sql generate --package "$bad_pkg" "$schema" queries "$pkg_out"
 done
-# PATH lookup must skip an earlier file that cannot be executed.
 mkdir "$tmp/shadow"
 cp "$lib/typed-sql" "$tmp/shadow/typed-sql"
 chmod 644 "$tmp/shadow/typed-sql"
@@ -193,7 +186,6 @@ cmp "$root/url.bend" "$lib/url.bend"
 printf '%s\n' 'SELECT missing FROM books;' >queries/invalid.sql
 expect_error 'unknown column' typed-sql generate "$schema" queries "$output"
 cmp "$tmp/expected.bend" "$output"
-# Overlong, surrogate, out-of-range, stray continuation, and truncated UTF-8.
 for invalid in '\0300\0257' '\0355\0240\0200' '\0364\0220\0200\0200' '\0200' '\0360\0237'; do
     printf 'SELECT title FROM books; -- %b' "$invalid" >queries/invalid.sql
     expect_error 'invalid UTF-8' typed-sql generate "$schema" queries "$output"
@@ -201,8 +193,6 @@ for invalid in '\0300\0257' '\0355\0240\0200' '\0364\0220\0200\0200' '\0200' '\0
 done
 rm queries/invalid.sql
 
-# A UTF-8 sequence may cross a 64 KiB input chunk; a bad continuation must
-# still fail without replacing a generated module.
 prefix='SELECT title FROM books; -- '
 {
     printf '%s' "$prefix"
@@ -217,7 +207,6 @@ expect_error 'invalid UTF-8' typed-sql generate "$schema" queries "$output"
 cmp "$tmp/expected.bend" "$output"
 rm queries/boundary.sql
 
-# Invalid and empty migration directories fail before opening SQLite or PostgreSQL.
 mkdir -p empty-migrations/nested.sql
 printf 'not sql\n' >empty-migrations/README.txt
 expect_error 'no .sql migration files' typed-sql migrate sqlite unopened-empty.db empty-migrations
@@ -249,7 +238,6 @@ expect_error '--steps' typed-sql migrate down sqlite unopened.db migrations --st
 expect_error '--steps' typed-sql migrate down sqlite unopened.db migrations --steps abc
 expect_error 'nonexistent-lib' typed-sql generate "$schema" queries "$output" "$tmp/nonexistent-lib"
 
-# Paths are passed literally, including shell syntax, quotes, and newlines.
 odd='queries $(touch injected-dollar) `touch injected-backtick`'
 odd="$odd 'quoted
 directory"
@@ -263,11 +251,9 @@ typed-sql generate --check "$schema" "$odd" "$odd-output/queries.bend"
 test ! -e injected-dollar
 test ! -e injected-backtick
 
-# A real replacement character is valid input, as are two- and four-byte text.
 cat >>migrations/002_catalog.sql <<'SQL'
 INSERT INTO books (id, title, author, in_print) VALUES (2, 'Café � 🐈', NULL, FALSE);
 SQL
-# Fresh DB status and --dry-run must report all migrations pending without creating the file.
 typed-sql migrate status sqlite catalog.db migrations >"$tmp/status-fresh"
 printf '%s\n' '001_books.sql: pending' '002_catalog.sql: pending' >"$tmp/status-fresh-expected"
 diff -u "$tmp/status-fresh-expected" "$tmp/status-fresh"
@@ -277,7 +263,6 @@ printf '%s\n' 'Dry run: 2 pending migrations:' '  001_books.sql' '  002_catalog.
 diff -u "$tmp/dry-fresh-expected" "$tmp/dry-fresh"
 test ! -e catalog.db
 
-# Existing empty DB file must not be written to by status or --dry-run.
 : >empty.db
 typed-sql migrate status sqlite empty.db migrations >"$tmp/status-empty"
 diff -u "$tmp/status-fresh-expected" "$tmp/status-empty"
@@ -285,18 +270,15 @@ typed-sql migrate --dry-run sqlite empty.db migrations >"$tmp/dry-empty"
 diff -u "$tmp/dry-fresh-expected" "$tmp/dry-empty"
 test ! -s empty.db
 
-# Missing parent directory fails cleanly on read-only modes.
 expect_error 'no-such-dir/fresh.db' typed-sql migrate status sqlite no-such-dir/fresh.db migrations
 expect_error 'no-such-dir/fresh.db' typed-sql migrate --dry-run sqlite no-such-dir/fresh.db migrations
 
-# Paired *.down.sql scripts must be ignored by check, generate, migrate up, status, and --dry-run.
 cat >migrations/002_catalog.down.sql <<'SQL'
 DELETE FROM books WHERE id IN (1, 2);
 DROP INDEX books_in_print;
 SQL
 typed-sql check migrations queries
 typed-sql generate --check migrations queries "$output"
-# Fresh DB down --dry-run reports 0 without creating the file.
 test "$(typed-sql migrate down --dry-run sqlite catalog.db migrations)" = 'Dry run: 0 migrations to roll back.'
 test ! -e catalog.db
 test "$(typed-sql migrate --dry-run down sqlite catalog.db migrations --steps 2)" = 'Dry run: 0 migrations to roll back.'
@@ -310,7 +292,6 @@ grep -Fq '001_books.sql: applied (' "$tmp/status-applied"
 grep -Fq '002_catalog.sql: applied (' "$tmp/status-applied"
 ! grep -Fq 'applied (unknown)' "$tmp/status-applied"
 
-# Down migration cycle: down --dry-run -> down --steps 1 -> status -> missing down error -> re-up.
 typed-sql migrate down --dry-run sqlite catalog.db migrations >"$tmp/down-dry-1"
 printf '%s\n' 'Dry run: 1 migration to roll back:' '  002_catalog.down.sql' >"$tmp/down-dry-1-expected"
 diff -u "$tmp/down-dry-1-expected" "$tmp/down-dry-1"
@@ -328,7 +309,6 @@ grep -Fq '001_books.sql: applied (' "$tmp/status-reup"
 grep -Fq '002_catalog.sql: applied (' "$tmp/status-reup"
 rm migrations/002_catalog.down.sql
 
-# Pending third migration shows in status and --dry-run without mutating the database.
 printf '%s\n' "INSERT INTO books (id, title, author, in_print) VALUES (3, 'Pending Book', NULL, TRUE);" >migrations/003_extra.sql
 typed-sql migrate status sqlite catalog.db migrations >"$tmp/status-partial"
 grep -Fq '001_books.sql: applied (' "$tmp/status-partial"
@@ -341,7 +321,6 @@ typed-sql migrate status sqlite catalog.db migrations >"$tmp/status-partial-afte
 diff -u "$tmp/status-partial" "$tmp/status-partial-after"
 rm migrations/003_extra.sql
 
-# Checksum mismatch and missing applied migration fail cleanly in status and --dry-run.
 cp migrations/002_catalog.sql "$tmp/002_catalog.sql.orig"
 printf '%s\n' '-- edited' >>migrations/002_catalog.sql
 expect_error 'differs' typed-sql migrate status sqlite catalog.db migrations
@@ -352,7 +331,6 @@ cp migrations/001_books.sql only-one/
 expect_error 'missing' typed-sql migrate status sqlite catalog.db only-one
 expect_error 'missing' typed-sql migrate --dry-run sqlite catalog.db only-one
 
-# Legacy v0.1.0 SQLite DB without applied_at upgrades cleanly on migrate and stays untouched on status/--dry-run.
 if command -v sqlite3 >/dev/null 2>&1; then
     mkdir legacy-migrations
     printf '%s' 'CREATE TABLE legacy_t(id BIGINT PRIMARY KEY);' >legacy-migrations/001_init.sql

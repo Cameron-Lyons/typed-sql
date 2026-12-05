@@ -13,8 +13,6 @@ def same_kind(a: M.SqlType, b: M.SqlType) -> Bool:
 def contains(xs: L.Tokens, name: String) -> Bool:
   List.contains(~String, ~String.eq, xs, name)
 
-# A conservative set of SQL words for portable unquoted identifiers.
-# Bucketed by first character to avoid scanning all 190 words per identifier.
 def reserved_a_f(code: U32, s: String) -> Bool:
   match code:
     case 97:
@@ -413,8 +411,6 @@ def default_step(parsed: L.Split, opts: Options) -> M.Checked(OptionsResult):
     next : Options <- with_default(value, opts)
     return OptionsResult{next, rest}
 
-# Parse one constraint before iterating. Keeping token dispatch separate from
-# the Options record avoids expanding a cross product of nested match patterns.
 def expected_token(ts: L.Tokens, +expected: String) -> M.Checked(L.Tokens):
   match ts:
     case h <> rest:
@@ -433,6 +429,8 @@ def named_option(ts: L.Tokens, opts: Options) -> M.Checked(OptionsResult):
         return OptionsResult{Options{pk, nn, nul, uq, defval, refs, named}, next <> t}
     case _: Fail{"expected a named column constraint"}
 
+# Parse one constraint before iterating. Keeping token dispatch separate from
+# the Options record avoids expanding a cross product of nested match patterns.
 def constraint_kind(+word: String) -> U32:
   Bool.pick(U32, String.eq(word, "primary"), 0,
     Bool.pick(U32, String.eq(word, "not"), 1,
@@ -485,7 +483,6 @@ def constraint_step(ts: L.Tokens, column: String, opts: Options) -> M.Checked(Op
     case word <> rest: constraint_keyword(word, rest, column, opts)
     case Nil{}: Fail{"expected column constraint"}
 
-# A sub-parser returns the unconsumed suffix; fuel bounds the iteration.
 def constraints_go(fuel: Nat, +column: String, state: M.Checked(OptionsResult)) -> M.Checked(Options):
   match fuel state:
     case _ Fail{msg}: Fail{msg}
@@ -831,7 +828,7 @@ def reserve_relation_checked(+name: String, found: Set & Bool) -> M.Checked(Set)
 def reserve_relation(+name: String, names: Set) -> M.Checked(Set):
   reserve_relation_checked(name, Set.has(names, name))
 
-# Named primary/unique constraints create PostgreSQL indexes in the relation
+# Named primary and unique constraints create PostgreSQL indexes in the relation
 # namespace. Other constraint names remain local to their table.
 def constraint_relation(name: String, kind: String, names: Set) -> M.Checked(Set):
   match kind:
@@ -935,8 +932,6 @@ def create(ts: L.Tokens, catalog: Catalog) -> M.Checked(Catalog):
   do M.Checked<Catalog>:
     rest : L.Tokens <- expected_token(ts, "create")
     create_kind(rest, catalog)
-
-# ---- ALTER TABLE schema evolution ----
 
 def replace_str(xs: L.Tokens, +old: String, +new: String) -> L.Tokens:
   match xs:
@@ -1238,8 +1233,6 @@ def alter(ts: L.Tokens, catalog: Catalog) -> M.Checked(Catalog):
         require(String.eq(kw1, "alter") && String.eq(kw2, "table"), "expected ALTER TABLE table action")
         alter_action(tbl, rest, catalog)
     case _: Fail{"expected ALTER TABLE table action"}
-
-# ---- DROP TABLE / DROP INDEX (migration replay) ----
 
 def has_table(tables: M.Schema, +name: String) -> Bool:
   match tables:

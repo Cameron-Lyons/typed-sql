@@ -1,4 +1,3 @@
-# Run without arguments for SQLite, or with a local Postgres port, user and db.
 import Base
 import bend-kit-files@0.4.0.1/files.bend as Fs
 import ../runtime.bend as R
@@ -77,7 +76,6 @@ def shape_checks(db: R.Db) -> IO(R.Db):
   do IO<R.Db>:
     missing : R.Outcome<R.Rows> <- R.run(db, "SELECT ?1", "SELECT $1::text", Nil{}, 1)
     a : R.Db <- rejected(missing)
-    # A missing nullable value must fail before the statement changes the table.
     missing_write : R.Outcome<R.Rows> <- R.run(a, "INSERT INTO test_runtime(id, name) VALUES (0, ?1)", "INSERT INTO test_runtime(id, name) VALUES (0, $1)", Nil{}, 0)
     unwritten : R.Db <- rejected(missing_write)
     extra : R.Outcome<R.Rows> <- R.run(unwritten, "SELECT ?1", "SELECT $1::text", [Some{"one"}, Some{"two"}], 1)
@@ -118,7 +116,6 @@ def count_rows(db: R.Db, expected: String) -> IO(R.Db):
     result : R.Outcome<R.Rows> <- R.run(db, sql, sql, Nil{}, 1)
     counted(result, expected)
 
-# Deliberately hide a database failure to check PostgreSQL's aborted status.
 def swallowed(result: R.Outcome<R.Rows>) -> R.Outcome<U32>:
   match result:
     case R.Good{db, _}: R.Good{db, 1}
@@ -180,8 +177,6 @@ def transactions(db: R.Db) -> IO(R.Db):
     o : R.Db <- count_rows(n, "1")
     aborted(o)
 
-# ---- Savepoints / Nested transactions
-
 def sp_is_fail(r: Result<&2, &2, String, U32>, part: String) -> Bool:
   match r:
     case Fail{msg}: String.contains(String.to_lower(msg), part)
@@ -226,7 +221,6 @@ def savepoint_checks(db: R.Db) -> IO(R.Db):
     +ddl : String = "CREATE TEMPORARY TABLE test_savepoints(id BIGINT PRIMARY KEY, label TEXT NOT NULL)"
     c0 : R.Outcome<R.Rows> <- R.run(db, ddl, ddl, Nil{}, 0)
     d0 : R.Db <- success(c0, False{})
-    # 1. Named savepoint commit inside transaction
     t1 : R.Outcome<U32> <- R.transaction(U32, do R.Action<U32>:
       R.command("INSERT INTO test_savepoints(id, label) VALUES (1, 'outer1')")
       v : U32 <- R.savepoint(U32, "sp_commit", do R.Action<U32>:
@@ -235,14 +229,12 @@ def savepoint_checks(db: R.Db) -> IO(R.Db):
       return v, d0)
     d1 : R.Db <- action_value(t1, 2)
     d2 : R.Db <- sp_count(d1, "2")
-    # 2. Inner application failure rolls back savepoint; outer transaction commits
     t2 : R.Outcome<U32> <- R.transaction(U32, do R.Action<U32>:
       R.command("INSERT INTO test_savepoints(id, label) VALUES (3, 'outer2')")
       r_app : Result<&2, &2, String, U32> <- R.try_savepoint(U32, "sp_app_err", do R.Action<U32>:
         R.command("INSERT INTO test_savepoints(id, label) VALUES (4, 'rolled_back')")
         R.Action.fail(U32, "inner business failure"))
       sp_ensure(sp_is_fail(r_app, "inner business failure"), "expected inner failure")
-      # 3. Inner DB constraint violation rolls back savepoint (and clears PG aborted state!)
       r_dup : Result<&2, &2, String, U32> <- R.try_savepoint(U32, "sp_dup_err", do R.Action<U32>:
         R.command("INSERT INTO test_savepoints(id, label) VALUES (5, 'rolled_back2')")
         R.command("INSERT INTO test_savepoints(id, label) VALUES (1, 'dup')")
@@ -252,7 +244,6 @@ def savepoint_checks(db: R.Db) -> IO(R.Db):
       return 6, d2)
     d3 : R.Db <- action_value(t2, 6)
     d4 : R.Db <- sp_count(d3, "4")
-    # 4. Arbitrarily nested auto-named savepoints (R.nested + R.try_nested)
     t3 : R.Outcome<U32> <- R.transaction(U32, do R.Action<U32>:
       R.command("INSERT INTO test_savepoints(id, label) VALUES (10, 'lvl0')")
       mid : U32 <- R.nested(U32, do R.Action<U32>:
@@ -270,15 +261,12 @@ def savepoint_checks(db: R.Db) -> IO(R.Db):
       return mid, d4)
     d5 : R.Db <- action_value(t3, 13)
     d6 : R.Db <- sp_count(d5, "8")
-    # 5. Invalid savepoint names rejected before SQL
     bad1 : R.Outcome<U32> <- R.savepoint(U32, "", R.Action.pure(U32, 0), d6)
     d7 : R.Db <- action_failed(bad1, "invalid savepoint name")
     bad2 : R.Outcome<U32> <- R.savepoint(U32, "sp; DROP TABLE test_savepoints", R.Action.pure(U32, 0), d7)
     d8 : R.Db <- action_failed(bad2, "invalid savepoint name")
     d9 : R.Db <- sp_count(d8, "8")
     sp_pg_swallowed(d9)
-
-# ---- PostgreSQL prepared-statement caching checks
 
 def assert_prep_count_pair(pair: R.Db & U32, +expected: U32, msg: String) -> IO(R.Db):
   (db2, +actual) = pair
@@ -311,7 +299,6 @@ def prepared_cache_checks(db: R.Db) -> IO(R.Db):
         c0 : R.Outcome<R.Rows> <- R.run(d1, "", "CREATE TEMPORARY TABLE test_prep(id BIGINT PRIMARY KEY, label TEXT NOT NULL)", Nil{}, 0)
         d2 : R.Db <- success(c0, False{})
         d3 : R.Db <- assert_prep_count(d2, 0, "DDL is not cached")
-        # Repeat same INSERT 3 times: prepared once, reused twice via Bind/Execute/Sync
         i1 : R.Outcome<R.Rows> <- R.run_typed(d3, "", ins_pg, [RowData.TextParam{"1"}, RowData.TextParam{"alpha"}], Nil{})
         d4 : R.Db <- success(i1, False{})
         d5 : R.Db <- assert_prep_count(d4, 1, "first INSERT caches 1 statement")
@@ -320,7 +307,6 @@ def prepared_cache_checks(db: R.Db) -> IO(R.Db):
         i3 : R.Outcome<R.Rows> <- R.run_typed(d6, "", ins_pg, [RowData.TextParam{"3"}, RowData.TextParam{"gamma"}], Nil{})
         d7 : R.Db <- success(i3, False{})
         d8 : R.Db <- assert_prep_count(d7, 1, "repeated INSERT reuses cached statement")
-        # Repeat same SELECT 3 times with OID validation on cached OIDs
         s1 : R.Outcome<R.Rows> <- R.run_typed(d8, "", sel_pg, [RowData.TextParam{"1"}], [R.col_text])
         d9 : R.Db <- expect_text_row(s1, "alpha")
         s2 : R.Outcome<R.Rows> <- R.run_typed(d9, "", sel_pg, [RowData.TextParam{"2"}], [R.col_text])
@@ -328,13 +314,10 @@ def prepared_cache_checks(db: R.Db) -> IO(R.Db):
         s3 : R.Outcome<R.Rows> <- R.run_typed(d10, "", sel_pg, [RowData.TextParam{"3"}], [R.col_text])
         d11 : R.Db <- expect_text_row(s3, "gamma")
         d12 : R.Db <- assert_prep_count(d11, 2, "repeated SELECT reuses cached statement")
-        # Wrong expected column OID must STILL be rejected on cached prepared statement!
         bad_oid : R.Outcome<R.Rows> <- R.run_typed(d12, "", sel_pg, [RowData.TextParam{"1"}], [R.col_int])
         d13 : R.Db <- rejected(bad_oid)
-        # Verify server-side pg_prepared_statements actually holds tsql_* named statements
         srv : R.Outcome<R.Rows> <- R.run(d13, "", "SELECT CAST(COUNT(*) AS TEXT) FROM pg_prepared_statements WHERE name LIKE 'tsql_%'", Nil{}, 1)
         d14 : R.Db <- success(srv, False{})
-        # DDL invalidates local cache and fresh re-prepare succeeds without 42P05 collision
         ddl2 : R.Outcome<R.Rows> <- R.run(d14, "", "CREATE TEMPORARY TABLE test_prep_extra(x BIGINT)", Nil{}, 0)
         d15 : R.Db <- success(ddl2, False{})
         d16 : R.Db <- assert_prep_count(d15, 0, "DDL invalidates prepared statement cache")
@@ -404,7 +387,6 @@ def sqlite_helpers_check(db: R.Db) -> IO(R.Db):
       do IO<R.Db>:
         r : Result<&1, &1, String, R.Db> <- R.open_sqlite_with_timeout(":memory:", 2500)
         opened_timeout(r)
-        # Closing an invalid SQLite handle must not abort the process.
         R.close(R.SQLite{999999, 0})
         return R.SQLite{id, sp}
 
@@ -487,7 +469,6 @@ def typed_params_checks(db: R.Db) -> IO(R.Db):
     i3 : R.Outcome<R.Rows> <- R.run_typed(d2, ins_sq, ins_pg,
       [RowData.TextParam{"3"}, D.param_real(r_ninf), RowData.NullParam{}], Nil{})
     d3 : R.Db <- success(i3, False{})
-    # BadParam fails cleanly before executing SQL
     bad_p : R.Outcome<R.Rows> <- R.run_typed(d3, ins_sq, ins_pg,
       [RowData.TextParam{"4"}, RowData.NullParam{}, D.param_blob(RowData.Blob{[256]})], Nil{})
     d4 : R.Db <- rejected(bad_p)
@@ -496,8 +477,6 @@ def typed_params_checks(db: R.Db) -> IO(R.Db):
     d6 : R.Db <- check_blob_res(rb)
     rr : R.Outcome<R.Rows> <- R.run_typed(d6, sel_real_sq, sel_real_pg, Nil{}, [R.col_real])
     check_real_res(rr)
-
-# ---- Pool & URL checks (concurrent IO.fork + broken connection replacement)
 
 def pool_unwrap(r: Result<&1, &1, String, R.Pool>) -> IO(R.Pool):
   match r:
@@ -568,7 +547,6 @@ def expect_pool_count(rows: R.Rows, expected: String) -> IO(Unit):
 
 def sqlite_pool_tests() -> IO(Unit):
   do IO<Unit>:
-    # Bad URL & nonexistent Unix socket must fail cleanly before any live PG check
     bad_url : Result<&1, &1, String, R.Db> <- R.open_postgres_url("mysql://u:p@localhost/db")
     must_fail_db(bad_url, "scheme")
     bad_unix : Result<&1, &1, String, R.Db> <- R.open_postgres_url("postgres://u@/db?host=/nonexistent/typed-sql-sock&connect_timeout=1")
@@ -579,7 +557,6 @@ def sqlite_pool_tests() -> IO(Unit):
     +path : String = Fs.path.join(dir, "pool.db")
     +pool : R.Pool <- must_pool(R.open_pool_sqlite(path, 3))
     _ : Unit <- must_res(Unit, R.pool_with(Unit, pool, R.command("CREATE TABLE pool_items (id BIGINT PRIMARY KEY, tag TEXT NOT NULL)")))
-    # Fork 8 concurrent workers sharing 3 pooled SQLite connections
     +c1 : Chan(Result<&2, &2, String, U32>) <- IO.fork(Result<&2, &2, String, U32>, sqlite_pool_worker(pool, 1))
     +c2 : Chan(Result<&2, &2, String, U32>) <- IO.fork(Result<&2, &2, String, U32>, sqlite_pool_worker(pool, 2))
     +c3 : Chan(Result<&2, &2, String, U32>) <- IO.fork(Result<&2, &2, String, U32>, sqlite_pool_worker(pool, 3))
@@ -623,7 +600,6 @@ def pg_borrow_dirty_got(r: Result<&1, &1, String, R.Db>, pool: R.Pool) -> IO(Uni
       do IO<Unit>:
         beg : R.Outcome<R.Rows> <- R.begin(db)
         d1 : R.Db <- success(beg, False{})
-        # Releasing a connection still inside a transaction must close and replace it
         R.pool_release(pool, d1)
 
 def pg_borrow_dirty(+pool: R.Pool) -> IO(Unit):
@@ -666,7 +642,6 @@ def pg_unix_env_test(r: Result<&1, &1, U32 & String, String>) -> IO(Unit):
 def pg_pool_and_url_tests(+cfg: R.PgConfig) -> IO(Unit):
   do IO<Unit>:
     +url : String = pg_url_from_cfg(cfg)
-    # 1. Open via DATABASE_URL + pooled concurrent IO.fork callers
     +pool : R.Pool <- must_pool(R.open_pool_postgres_url(url, 3))
     +c1 : Chan(Result<&2, &2, String, U32>) <- IO.fork(Result<&2, &2, String, U32>, pg_pool_worker(pool, 1))
     +c2 : Chan(Result<&2, &2, String, U32>) <- IO.fork(Result<&2, &2, String, U32>, pg_pool_worker(pool, 2))
@@ -681,32 +656,27 @@ def pg_pool_and_url_tests(+cfg: R.PgConfig) -> IO(Unit):
     v5 : U32 <- must_res(U32, IO.join(Result<&2, &2, String, U32>, c5))
     v6 : U32 <- must_res(U32, IO.join(Result<&2, &2, String, U32>, c6))
     assert(U32.is_eq((((((v1 + v2 : U32) + v3 : U32) + v4 : U32) + v5 : U32) + v6 : U32), 21), "PG pool worker sum mismatch")
-    # 2. Dirty transaction released back to pool gets closed & cleanly replaced
     pg_borrow_dirty(pool)
     after_dirty : U32 <- must_res(U32, pg_pool_worker(pool, 7))
     assert(U32.is_eq(after_dirty, 7), "pool must replace dirty transaction connection")
     R.pool_close(pool)
     after_close : Result<&1, &1, String, R.Db> <- R.pool_borrow(pool)
     must_fail_db(after_close, "closed")
-    # 3. Broken-connection replacement on a 1-slot pool (idle kill AND mid-flight Disconnected)
     +pool1 : R.Pool <- must_pool(R.open_pool_postgres(cfg, 1))
     pid1_rows : R.Rows <- must_res(R.Rows, R.pool_with(R.Rows, pool1, R.query("", "SELECT CAST(pg_backend_pid() AS TEXT)", Nil{}, 1)))
     +pid1 : String <- pg_pid_of(pid1_rows)
-    # Terminate idle pooled backend from an admin connection -> Wire.idle detects and replaces on next borrow
     admin_r : Result<&1, &1, String, R.Db> <- R.open_postgres_config(cfg)
     pg_kill_pid_got(admin_r, pool1, pid1)
     IO.sleep(50)
     pid2_rows : R.Rows <- must_res(R.Rows, R.pool_with(R.Rows, pool1, R.query("", "SELECT CAST(pg_backend_pid() AS TEXT)", Nil{}, 1)))
     +pid2 : String <- pg_pid_of(pid2_rows)
     assert(Bool.not(String.eq(pid1, pid2)), "idle terminated PG pooled connection must be transparently replaced")
-    # Mid-flight Disconnected inside pool_with -> pool_discard replaces the slot cleanly
     killed : Result<&2, &2, String, R.Rows> <- R.pool_with(R.Rows, pool1, R.query("", "SELECT CAST(pg_terminate_backend(pg_backend_pid()) AS TEXT)", Nil{}, 1))
     must_fail_res(R.Rows, killed)
     pid3_rows : R.Rows <- must_res(R.Rows, R.pool_with(R.Rows, pool1, R.query("", "SELECT CAST(pg_backend_pid() AS TEXT)", Nil{}, 1)))
     +pid3 : String <- pg_pid_of(pid3_rows)
     assert(Bool.not(String.eq(pid2, pid3)), "mid-flight Disconnected PG pooled connection must be replaced")
     R.pool_close(pool1)
-    # 4. Optional Unix domain socket test when TEST_PG_UNIX_URL is set
     unix_env : Result<&1, &1, U32 & String, String> <- IO.get_env("TEST_PG_UNIX_URL")
     pg_unix_env_test(unix_env)
 

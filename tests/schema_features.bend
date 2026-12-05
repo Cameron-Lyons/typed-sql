@@ -74,7 +74,6 @@ def main() -> IO(Unit):
     nonnull(fields)
     defaults : L.Tokens <- unwrap(L.Tokens, S.default_columns(schema, "books"))
     ensure(String.eq(String.join(defaults, ","), "id,active,title,memo"), "default columns are missing or reordered")
-    # All 10 SQL column types + typed DEFAULTs
     +typed_schema : M.Schema <- unwrap(M.Schema, S.parse(
       "CREATE TABLE all_types (" ++
       "id INTEGER PRIMARY KEY, " ++
@@ -94,7 +93,6 @@ def main() -> IO(Unit):
       "j2 JSONB DEFAULT NULL);"))
     new_fs : M.Fields <- unwrap(M.Fields, S.find_table(typed_schema, "all_types"))
     all_new_types_ok(new_fs)
-    # ALTER TABLE ADD/DROP/RENAME COLUMN/RENAME TO with FK and key updates
     +evolved : M.Schema <- unwrap(M.Schema, S.parse(
       "CREATE TABLE orgs (org_id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE);" ++
       "CREATE TABLE members (id INTEGER PRIMARY KEY, name TEXT NOT NULL, legacy TEXT, org_ref INTEGER REFERENCES orgs(org_id));" ++
@@ -110,7 +108,6 @@ def main() -> IO(Unit):
     evolved_table_ok(evolved_fs)
     _ : M.Fields <- unwrap(M.Fields, S.find_table(evolved, "teams"))
     rejected(S.parse("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT); ALTER TABLE t DROP COLUMN a; ALTER TABLE t DROP COLUMN id;"), "drop last column")
-    # Migrations-directory replay via S.parse_migrations (including seed DML and DROP TABLE/INDEX)
     m1 : Scripts.Migration <- unwrap(Scripts.Migration, Scripts.parse("001_init.sql",
       "CREATE TABLE accounts (id BIGINT PRIMARY KEY NOT NULL, handle TEXT NOT NULL UNIQUE, tmp_col TEXT); CREATE INDEX idx_tmp ON accounts(tmp_col);"))
     m2 : Scripts.Migration <- unwrap(Scripts.Migration, Scripts.parse("002_evolve.sql",
@@ -120,12 +117,10 @@ def main() -> IO(Unit):
     +replayed : M.Schema <- unwrap(M.Schema, S.parse_migrations([m1, m2, m3]))
     acc_fs : M.Fields <- unwrap(M.Fields, S.find_table(replayed, "accounts"))
     ensure(Nat.is_eq(List.length(&2, M.Field, acc_fs), 3n), "migration replay column count")
-    # Reject DROP TABLE on FK-referenced parent in migration replay
     bad_m1 : Scripts.Migration <- unwrap(Scripts.Migration, Scripts.parse("001_fk.sql",
       "CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE c (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id));"))
     bad_m2 : Scripts.Migration <- unwrap(Scripts.Migration, Scripts.parse("002_drop_p.sql", "DROP TABLE p;"))
     rejected(S.parse_migrations([bad_m1, bad_m2]), "migration DROP TABLE referenced by FK")
-    # Existing v0.2.0 schema feature checks
     refs : M.Schema <- unwrap(M.Schema, S.parse("CREATE TABLE children (id INTEGER PRIMARY KEY, parent BIGINT REFERENCES parents(id) ON DELETE CASCADE ON UPDATE NO ACTION, code TEXT NOT NULL, tenant BIGINT NOT NULL, CONSTRAINT parent_code FOREIGN KEY (code, tenant) REFERENCES parents(code, tenant)); CREATE TABLE parents (id BIGINT NOT NULL PRIMARY KEY, tenant BIGINT NOT NULL, code TEXT NOT NULL, UNIQUE (tenant, code));"))
     indexed_asc : M.Schema <- unwrap(M.Schema, S.parse("CREATE TABLE parent (code TEXT NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS parent_code ON parent (code ASC); CREATE TABLE child (code TEXT REFERENCES parent (code) ON DELETE SET NULL ON UPDATE RESTRICT);"))
     indexed_desc : M.Schema <- unwrap(M.Schema, S.parse("CREATE TABLE parent (code TEXT NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS parent_code ON parent (code DESC); CREATE TABLE child (code TEXT REFERENCES parent (code) ON DELETE SET NULL ON UPDATE RESTRICT);"))
@@ -172,7 +167,6 @@ def main() -> IO(Unit):
       "CREATE TABLE t (x INT); CREATE INDEX i ON t(x); CREATE INDEX i ON t(x)",
       "CREATE TABLE t (x INT); CREATE INDEX i ON t(x) WHERE x > 0", "CREATE TABLE t (x INT))",
       "CREATE TABLE t (x INT", "CREATE TABLE t (é TEXT)", "CREATE TABLE t (x INT, FOREIGN KEY(x) REFERENCES t(x),)",
-      # New type & ALTER TABLE rejections
       "CREATE TABLE t (x NUMERIC(0))", "CREATE TABLE t (x NUMERIC(5, 6))",
       "CREATE TABLE t (x DATE DEFAULT '2026-02-29')",
       "CREATE TABLE t (x TIMESTAMP DEFAULT '2026-05-10T14:30:05Z')",

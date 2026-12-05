@@ -7,8 +7,6 @@ import ./decode.bend as D
 def same_kind(a: M.SqlType, b: M.SqlType) -> Bool:
   M.same_kind(a, b)
 
-# Accumulate uses in reverse in constant time. Finalization validates shared
-# names once, tightens nullability, and restores first-use binding order.
 def add_use(fs: M.Fields, name: String, kind: M.SqlType, nullable: Bool) -> M.Fields:
   M.Field{name, kind, nullable} <> fs
 
@@ -66,8 +64,6 @@ def resolve_parameter(found: ParameterIndex & Maybe<&2, M.Field>, acc: M.Fields)
     case Some{f}: Resolved{index, f <> acc}
     case None{}: ResolvedErr{"missing inferred parameter"}
 
-# Fields are stored in reverse first-use order, so prepending into acc restores
-# first-use order in one pass when any repeated parameter tightened nullability.
 def parameter_fields(fields: M.Fields, state: Resolved, repeated: Bool) -> M.Checked(FinalParams):
   match fields:
     case Nil{}:
@@ -98,8 +94,6 @@ def unpack_final_fields(r: M.Checked(FinalParams)) -> M.Checked(M.Fields):
 
 def finalize_parameters(uses: M.Fields) -> M.Checked(M.Fields):
   unpack_final_fields(finalize_plan_params(uses))
-
-# ---- Table / CTE / JOIN scopes and column resolution ----
 
 type Source is Data:
   Source{alias: String, fields: M.Fields, computed: L.Tokens}
@@ -210,8 +204,6 @@ def quote_ident(name: String) -> String:
 def col_ref_sql(rc: ResolvedCol, qualify: Bool) -> String:
   ResolvedCol{qual, +col, _, _, from_outer} = rc
   Bool.pick(String, qualify || from_outer, quote_ident(qual) ++ "." ++ quote_ident(col), col)
-
-# ---- Typed SQL value and literal checking for all 10 SQL types ----
 
 type DualTokens is Data:
   DualTokens{sq: L.Tokens, pg: L.Tokens}
@@ -356,8 +348,6 @@ def unpack_val_params(r: M.Checked(ValueResult)) -> M.Checked(M.Fields):
 def value(tokens: L.Tokens, field: M.Field, params: M.Fields) -> M.Checked(M.Fields):
   unpack_val_params(value_dual(tokens, field, params))
 
-# ---- Aggregate expression checking (COUNT, SUM, MIN, MAX, AVG) ----
-
 def is_agg_name(+word: String) -> Bool:
   String.eq(word, "count") || String.eq(word, "sum") || String.eq(word, "avg") ||
     String.eq(word, "min") || String.eq(word, "max")
@@ -428,8 +418,6 @@ def parse_agg(func: String, after_open: L.Tokens, scope: Scope, qualify: Bool) -
   do M.Checked<AggResult>:
     sp : L.Split <- L.take_paren(after_open)
     agg_split(func, sp, scope, qualify)
-
-# ---- Pure SQL predicate AST parser (syntax only; typechecked in checker.bend) ----
 
 type PredAtom is Data:
   AtomSubq{tokens: L.Tokens}
@@ -830,8 +818,6 @@ def parse_predicate(+ts: L.Tokens) -> M.Checked(PredNode):
     np : NodeParsed <- parse_node_go(pred_fuel(ts), POrMode{}, ts)
     finish_pred_node(np)
 
-# ---- Non-subquery atom typechecking helpers shared with checker.bend ----
-
 type GroupRef is Data:
   GroupRef{qualifier: String, column: String}
 
@@ -942,8 +928,6 @@ def check_rhs_non_subq(atom: PredAtom, +lhs_kind: M.SqlType, lhs_null: Bool, nee
       PredConfig{scope, allow_aggs, _, _, qualify} = cfg
       rhs_agg_allowed(allow_aggs, func, inside, lhs_kind, scope, qualify, params)
     case AtomSubq{_}: Fail{"subqueries are not supported in this context"}
-
-# ---- Dual SQLite + PostgreSQL parameter slot substitution ----
 
 type DualSlot is Data:
   DualSlot{sqlite: String, pg: String}

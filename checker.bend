@@ -11,8 +11,6 @@ def schema(sql: String) -> M.Checked(M.Schema):
 def schema_from_migrations(history: Scripts.History) -> M.Checked(M.Schema):
   S.parse_migrations(history)
 
-# ---- SQLite strict storage-class projection guards for all 10 SQL types ----
-
 def sqlite_guard(+expr: String, kind: M.SqlType) -> String:
   match kind:
     case M.SqlText{}: expr
@@ -31,8 +29,6 @@ def sqlite_guard(+expr: String, kind: M.SqlType) -> String:
 
 type DualToks is Data:
   DualToks{sq: L.Tokens, pg: L.Tokens}
-
-# ---- CTE environment and table lookup ----
 
 type CteTable is Data:
   CteTable{name: String, fields: M.Fields, computed: L.Tokens}
@@ -61,8 +57,6 @@ def lookup_relation_found(found: Maybe<&2, CteTable>, tables: M.Schema, name: St
 
 def lookup_relation(tables: M.Schema, ctes: CteEnv, +name: String, alias: String) -> M.Checked(B.Source):
   lookup_relation_found(find_cte(ctes, name), tables, name, alias)
-
-# ---- Projection representation and output uniqueness ----
 
 type ProjItem is Data:
   ProjItem{field: M.Field, sq_expr: L.Tokens, pg_expr: L.Tokens, sort_sq: String, sort_pg: String,
@@ -144,7 +138,6 @@ def maybe_check_grouped(is_agg: Bool, items: ProjItems, groups: List<&2, B.Group
     case False{}: Done{Unit{}}
     case True{}: check_grouped_items(items, groups)
 
-# Format projections for direct top-level SQLite/PG or raw (CTE/subquery/UNION branch) SQL.
 def append_comma_rev(rev: L.Tokens) -> L.Tokens:
   match rev:
     case Nil{}: Nil{}
@@ -201,8 +194,6 @@ def wrap_outer_sqlite(fs: M.Fields, inner_sq: L.Tokens, +alias: String, tail_sq:
   guards = outer_guard_fields_go(fs, alias, Nil{})
   head : L.Tokens = "select" <> List.append(&2, String, guards, "from" <> "(" <> List.append(&2, String, inner_sq, [")", "as", alias]))
   List.append(&2, String, head, tail_sq)
-
-# ---- Expanding * and alias.* in projections ----
 
 def expand_source_fields(fs: M.Fields, +alias: String, +comp: L.Tokens, +qualify: Bool, acc: ProjItems) -> ProjItems:
   match fs:
@@ -335,8 +326,6 @@ def proj_non_subq(ts: L.Tokens, scope: B.Scope, qualify: Bool, allow_unaliased: 
   match ts:
     case +word <> rest: proj_non_subq_id(L.identifier(word), word, rest, scope, qualify, allow_unaliased)
     case Nil{}: Fail{"empty projection item"}
-
-# ---- FROM and JOIN syntax parsing ----
 
 type TableRefParsed is Data:
   TableRefParsed{table_name: String, alias: String, has_alias: Bool, rest: L.Tokens}
@@ -496,8 +485,6 @@ def parse_from_clause(ts: L.Tokens) -> M.Checked(FromParsed):
     base : TableRefParsed <- parse_table_ref(ts)
     parse_from_after_base(base)
 
-# ---- Splitting WHERE / GROUP BY / HAVING / ORDER BY / LIMIT at depth 0 ----
-
 type SelectClauses is Data:
   SelectClauses{where_toks: L.Tokens, has_where: Bool,
     group_toks: L.Tokens, has_group: Bool,
@@ -607,8 +594,6 @@ def split_select_clauses(ts: L.Tokens) -> M.Checked(SelectClauses):
     case Nil{}: Done{SelectClauses{Nil{}, False{}, Nil{}, False{}, Nil{}, False{}, Nil{}, False{}, Nil{}, False{}}}
     case +kw <> rest: split_clauses_pick(String.eq(kw, "where"), kw, rest)
 
-# ---- GROUP BY parsing ----
-
 type GroupParsed is Data:
   GroupParsed{refs: List<&2, B.GroupRef>, sql: L.Tokens}
 
@@ -651,8 +636,6 @@ def parse_group_by(ts: L.Tokens, has_group: Bool, scope: B.Scope, qualify: Bool)
         groups : L.Groups <- L.balanced_chunks(terms, ",")
         group_items_go(groups, scope, qualify, Done{GroupState{Nil{}, Nil{}}})
     case Nil{} True{}: Fail{"expected GROUP BY"}
-
-# ---- ORDER BY checking ----
 
 def order_nulls(ts: L.Tokens, direction: String, default_place: String) -> M.Checked(String):
   match ts:
@@ -790,7 +773,6 @@ def ordering(ts: L.Tokens, found: Bool, scope: B.Scope, qualify: Bool, distinct:
           Done{OrderAcc{make_maybe_aliases(items, MTip{}), Nil{}, Nil{}}})
     case Nil{} True{}: Fail{"expected ORDER BY"}
 
-# Union outer ORDER BY resolves against branch-1 unified output columns.
 def union_order_term(term: L.Tokens, fs: M.Fields) -> M.Checked(DualStr):
   match term:
     case +name <> modifiers:
@@ -825,8 +807,6 @@ def union_ordering(ts: L.Tokens, found: Bool, fs: M.Fields) -> M.Checked(DualTok
         gs : L.Groups <- L.balanced_chunks(terms, ",")
         union_order_go(gs, fs, Done{DualToks{Nil{}, Nil{}}})
     case Nil{} True{}: Fail{"expected ORDER BY"}
-
-# ---- Pagination (LIMIT / OFFSET) ----
 
 def page_value(ts: L.Tokens) -> M.Checked(String):
   match ts:
@@ -870,8 +850,6 @@ def page_bindings(ts: L.Tokens, params: M.Fields, bounds: L.Tokens) -> Paginatio
     case SCon{Chr{58}, +name} <> rest:
       page_bindings(rest, B.add_use(params, name, M.SqlInt{}, False{}), List.append(&2, String, bounds, [name]))
     case _ <> rest: page_bindings(rest, params, bounds)
-
-# ---- UNION splitting and column unification ----
 
 type UnionSplit is Data:
   UnionSplit{branches: List<&2, L.Tokens>, alls: List<&2, Bool>}
@@ -1057,8 +1035,6 @@ def check_no_branch_order_limit(branches: List<&2, L.Tokens>) -> M.Checked(Unit)
         check_top_not_found(sp, "ORDER BY and LIMIT apply to the whole UNION, not individual branches")
         check_no_branch_order_limit(rest)
 
-# ---- Defunctionalized CESK evaluator (flat, tail-recursive, zero nested closures) ----
-
 type QueryOut is Data:
   QueryOut{columns: M.Fields, computed: L.Tokens, params: M.Fields, bounds: L.Tokens, sq: L.Tokens, pg: L.Tokens}
 
@@ -1153,8 +1129,6 @@ type StepAction is Data:
   ActCall{task: EvalTask}
   ActPush{task: EvalTask, cont: EvalCont}
 
-# ---- Pure assembly helpers for SELECT and UNION ----
-
 def make_union_eval_res(is_top: Bool, +cols: M.Fields, +b_sq: L.Tokens, b_pg: L.Tokens,
   ord_sq: L.Tokens, ord_pg: L.Tokens, +page_toks: L.Tokens, params: M.Fields, bounds: L.Tokens) -> EvalRes:
   +pg_tail = List.append(&2, String, ord_pg, page_toks)
@@ -1194,8 +1168,6 @@ def make_select_eval_res(+is_top: Bool, distinct: Bool, +items: ProjItems,
               List.append(&2, String, ord_sq, page_toks)))))))
   sq_final = Bool.pick(L.Tokens, wrap_sq, wrap_outer_sqlite(cols, sq_body, "_q", Nil{}), sq_body)
   RQuery{QueryOut{cols, comp, params, bounds, sq_final, pg_body}}
-
-# ---- Flat task step handlers (each 5-15 lines, ZERO lambdas) ----
 
 def atom_checked_done(ac: B.AtomChecked, bounds: L.Tokens) -> StepAction:
   B.AtomChecked{kind, null, nc, sq_t, pg_t, p2} = ac
@@ -1438,8 +1410,6 @@ def step_task(task: EvalTask) -> M.Checked(StepAction):
     case TCtes{ts, tables, ctes, outer, sq_acc, pg_acc, params, bounds, first}: step_ctes(ts, tables, ctes, outer, sq_acc, pg_acc, params, bounds, first)
     case TUnion{branches, alls, tables, ctes, outer, first_cols, sq_acc, pg_acc, params, bounds}: step_union(branches, alls, tables, ctes, outer, first_cols, sq_acc, pg_acc, params, bounds)
     case TQuery{ts, tables, ctes, outer, is_top, allow_unaliased}: step_query(ts, tables, ctes, outer, is_top, allow_unaliased)
-
-# ---- Flat continuation handlers (each 5-15 lines, ZERO lambdas) ----
 
 def cont_lhs_subq_field(col_f: M.Field, ps: M.Fields, bds: L.Tokens, sq_t: L.Tokens, pg_t: L.Tokens, params: M.Fields, bounds: L.Tokens) -> StepAction:
   M.Field{_, kind, _} = col_f
@@ -1893,7 +1863,6 @@ def step_cont(cont: EvalCont, res: EvalRes) -> M.Checked(StepAction):
       cont_select_after_having(res, distinct, items, cl, scope, qualify, from_sq, from_pg, where_sq, where_pg, group_refs, group_sql, is_agg, is_top)
     case CUnionFinish{o_toks, has_o, l_toks, has_l, is_top}: cont_union_finish(res, o_toks, has_o, l_toks, has_l, is_top)
 
-# 8-line tail-recursive evaluator loop!
 def eval_go(fuel: Nat, state: M.Checked(StepAction), stack: List<&2, EvalCont>) -> M.Checked(EvalRes):
   match fuel state:
     case _ Fail{msg}: Fail{msg}
@@ -1907,8 +1876,6 @@ def eval_go(fuel: Nat, state: M.Checked(StepAction), stack: List<&2, EvalCont>) 
 
 def eval(fuel: Nat, task: EvalTask) -> M.Checked(EvalRes):
   eval_go(fuel, Done{ActCall{task}}, Nil{})
-
-# ---- Write statements: INSERT (+ ON CONFLICT upsert), UPDATE, DELETE, RETURNING ----
 
 def eval_fuel(ts: L.Tokens) -> Nat:
   Nat.add(Nat.mul(List.length(&2, String, ts), 16n), 256n)
@@ -1951,7 +1918,6 @@ def finish_write(sq_core: L.Tokens, pg_core: L.Tokens, ret_toks: L.Tokens, has_r
     items : ProjItems <- check_returning(ret_toks, has_ret, tbl, fs, tables, ctes)
     return finish_write_items(items, sq_core, pg_core, params, bounds)
 
-# Expression checker for UPDATE SET and ON CONFLICT DO UPDATE SET.
 type SetExprOut is Data:
   SetExprOut{nullable: Bool, params: M.Fields, sq: L.Tokens, pg: L.Tokens}
 
@@ -2151,8 +2117,6 @@ def assignments_go(parts: L.Groups, +fs: M.Fields, +scope: B.Scope, +allow_cols:
     case Nil{} <> _ _: Fail{"empty SET assignment"}
     case item <> t Done{acc}:
       assignments_go(t, fs, scope, allow_cols, assign_one(item, fs, scope, allow_cols, acc, first), False{})
-
-# ---- INSERT + ON CONFLICT / Upsert ----
 
 def required_present(fs: M.Fields, +seen: M.Fields, +defaults: L.Tokens) -> M.Checked(Unit):
   match fs:

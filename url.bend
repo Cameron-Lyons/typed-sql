@@ -50,7 +50,6 @@ def hex_byte_of(hi_opt: Maybe<&2, U32>, lo_opt: Maybe<&2, U32>) -> Checked(U32):
 def hex_byte(a: Char, b: Char) -> Checked(U32):
   hex_byte_of(hex_digit(a), hex_digit(b))
 
-# Strict incremental UTF-8 decoder for percent-encoded byte sequences.
 type Utf8Dec is Data:
   Utf8Dec{need: U32, lo: U32, hi: U32, cp: U32, out: String}
 
@@ -201,8 +200,8 @@ def valid_ipv6_char(+c: Char) -> Bool:
   (U32.is_ge(code, 48) && U32.is_le(code, 57))
     || (U32.is_ge(code, 65) && U32.is_le(code, 70))
     || (U32.is_ge(code, 97) && U32.is_le(code, 102))
-    || U32.is_eq(code, 58) # ':'
-    || U32.is_eq(code, 46) # '.'
+    || U32.is_eq(code, 58)
+    || U32.is_eq(code, 46)
 
 def valid_ipv6_chars(s: String) -> Bool:
   match s:

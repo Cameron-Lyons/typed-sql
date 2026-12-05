@@ -1,8 +1,8 @@
-# Package entry for publishing to BendHub:
+# BendHub package entry point. Publish with:
 #   bend package.bend --publish cameron-lyons-typed-sql@1.0.0.0
-# Ships every library module imported here, including rows.bend, url.bend,
+# This module ships every imported library module, including rows.bend, url.bend,
 # runtime.bend (with effs/unix_connect.{c,js}), decode.bend, and migrations.bend.
-# Consumers import modules directly, for example:
+# Consumers import individual modules directly:
 #   import cameron-lyons-typed-sql@1.0.0.0/rows.bend as Rows
 #   import cameron-lyons-typed-sql@1.0.0.0/url.bend as Url
 #   import cameron-lyons-typed-sql@1.0.0.0/runtime.bend as R

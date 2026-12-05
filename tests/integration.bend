@@ -1,5 +1,3 @@
-# Generate fixtures first; run from the repository root.
-# No arguments: SQLite. PORT USER DATABASE: PostgreSQL session-local tables.
 import Base
 import bend-kit-int@0.2.0.0/int.bend as Int
 import ../decode.bend as D
@@ -13,7 +11,7 @@ import ./fixtures/generated.bend as Q
 def integer(n: U32) -> D.I64:
   Int.I64.from_u32(n)
 
-# Read integer test inputs at runtime: Bend 2.0.40's native compiler cannot
+# Read integer test inputs at runtime. Bend 2.0.40's native compiler cannot
 # specialize several 64-bit Word constants in the same call (arity > 247).
 def numbers(args: List<&2, String>) -> D.Checked(List<&2, D.I64>):
   match args:
@@ -138,7 +136,6 @@ def escaped_wild_ok(rows: List<&2, Q.Row_find_escaped_note>) -> Bool:
         equal_int(b, 2147483648) && String.eq(nb, "itemX100YY~end")
     case _: False{}
 
-# A rejected dynamic bound is checked before SQL and leaves a usable session.
 def pagination_error(expected: Bool, db: R.Db, message: String) -> R.Outcome<Unit>:
   match expected:
     case True{}: R.Good{db, Unit{}}
@@ -429,12 +426,10 @@ def single_count_eq(rows: R.Rows, expected: String) -> Bool:
 
 def wave2_checks(+values: List<&2, D.I64>) -> R.Action(Unit):
   do R.Action<Unit>:
-    # Repeated calls to generated typed queries exercise Postgres prepared-statement reuse.
     joined2 : List<&2, Q.Row_join_items_metrics> <- Q.q_join_items_metrics
     ensure(join_ok(joined2), "repeated generated query call must return identical joined rows")
     grouped2 : List<&2, Q.Row_group_item_stats> <- db => Q.q_group_item_stats(db, number(values, 3n))
     ensure(group_ok(grouped2), "repeated parameterized generated query call must return identical aggregates")
-    # Savepoint inner rollback must leave outer transaction intact on both SQLite and Postgres.
     sp_res : Result<&2, &2, String, Unit> <- R.try_savepoint(Unit, "sp_integration", do R.Action<Unit>:
       R.command("INSERT INTO integration_categories (id, label) VALUES (999, 'rolled_back')")
       R.Action.fail(Unit, "abort inner savepoint"))

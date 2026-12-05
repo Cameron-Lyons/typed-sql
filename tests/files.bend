@@ -36,7 +36,6 @@ def main() -> IO(Unit):
     ensure(decoded(utf8(Nil{}, 0n), ""), "empty input")
     +dir : String <- IO.try(String, Fs.temp_dir())
     +path : String = Fs.path.join(dir, "utf8.txt")
-    # The first four-byte character straddles a 64 KiB read boundary.
     +source : String = String.repeat(String.repeat("x", 65535n) ++ "🐈", 17n)
     F.replace(path, source)
     actual : String <- F.read(path)
