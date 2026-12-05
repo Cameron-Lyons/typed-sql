@@ -178,13 +178,13 @@ def push_query(name: String, sqlite: String, pg: String, params: M.Fields, colum
   match columns:
     case Nil{}:
       +n = name
-      push_function(n, sqlite, pg, params, 0, "Unit", "D.command(" ++ String.quote(n) ++ ", result)", bounds, acc)
+      push_function(n, sqlite, pg, params, 0, "Unit", "R.decode_command(" ++ String.quote(n) ++ ", result)", bounds, acc)
     case Con{first, rest}:
       +n = name
       +cols : M.Fields = first <> rest
       a1 = push_row_decoder(n, cols, acc)
       push_function(n, sqlite, pg, params, count_fields(cols, 0),
-        "List<&2, Row_" ++ n ++ ">", "D.select(~Row_" ++ n ++ ", ~decode_" ++ n ++ ", " ++ String.quote(n) ++ ", result)", bounds, a1)
+        "List<&2, Row_" ++ n ++ ">", "R.decode_select(~Row_" ++ n ++ ", ~decode_" ++ n ++ ", " ++ String.quote(n) ++ ", result)", bounds, a1)
 
 def push_queries(items: List<&2, M.Query>, acc: String) -> String:
   match items:

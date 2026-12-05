@@ -26,7 +26,7 @@ def q_add_batch(db: R.Db, p_first_id: D.I64, p_small: D.I64, p_first_title: Stri
       "insert into integration_items ( id , small_id , title , note ) values ( ?1 , ?2 , ?3 , ?4 ) , ( ?5 , ?2 , ?6 , ?4 ) , ( ?7 , ?2 , ?8 , ?4 ) returning CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", CASE typeof(small_id) WHEN 'integer' THEN CAST(small_id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"small_id\", CASE typeof(category_id) WHEN 'integer' THEN CAST(category_id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"category_id\", title AS \"title\", note AS \"note\", CASE typeof(enabled) WHEN 'integer' THEN CAST(enabled AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"enabled\", CASE typeof(stock) WHEN 'integer' THEN CAST(stock AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"stock\"",
       "insert into integration_items ( id , small_id , title , note ) values ( $1::bigint , $2::bigint , $3 , $4 ) , ( $5::bigint , $2::bigint , $6 , $4 ) , ( $7::bigint , $2::bigint , $8 , $4 ) returning \"id\" AS \"id\", \"small_id\" AS \"small_id\", \"category_id\" AS \"category_id\", \"title\" AS \"title\", \"note\" AS \"note\", \"enabled\" AS \"enabled\", \"stock\" AS \"stock\"",
       [Some{D.write_int(p_first_id)}, Some{D.write_int(p_small)}, Some{D.write_text(p_first_title)}, Maybe.map(&2, String, String, D.write_text, p_note), Some{D.write_int(p_second_id)}, Some{D.write_text(p_second_title)}, Some{D.write_int(p_third_id)}, Some{D.write_text(p_third_title)}], 7)
-    return D.select(~Row_add_batch, ~decode_add_batch, "add_batch", result)
+    return R.decode_select(~Row_add_batch, ~decode_add_batch, "add_batch", result)
 
 type Row_add_category is Data:
   Row_add_category{col_id: D.I64, col_label: String}
@@ -46,7 +46,7 @@ def q_add_category(db: R.Db) -> IO(R.Outcome<List<&2, Row_add_category>>):
       "insert into integration_categories default values returning CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", label AS \"label\"",
       "insert into integration_categories default values returning \"id\" AS \"id\", \"label\" AS \"label\"",
       [], 2)
-    return D.select(~Row_add_category, ~decode_add_category, "add_category", result)
+    return R.decode_select(~Row_add_category, ~decode_add_category, "add_category", result)
 
 type Row_add_default is Data:
   Row_add_default{col_id: D.I64, col_small_id: D.I64, col_category_id: D.I64, col_title: String, col_note: Maybe<&2, String>, col_enabled: Bool, col_stock: D.I64}
@@ -71,7 +71,7 @@ def q_add_default(db: R.Db, p_id: D.I64, p_small: D.I64) -> IO(R.Outcome<List<&2
       "insert into integration_items ( id , small_id ) values ( ?1 , ?2 ) returning CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", CASE typeof(small_id) WHEN 'integer' THEN CAST(small_id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"small_id\", CASE typeof(category_id) WHEN 'integer' THEN CAST(category_id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"category_id\", title AS \"title\", note AS \"note\", CASE typeof(enabled) WHEN 'integer' THEN CAST(enabled AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"enabled\", CASE typeof(stock) WHEN 'integer' THEN CAST(stock AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"stock\"",
       "insert into integration_items ( id , small_id ) values ( $1::bigint , $2::bigint ) returning \"id\" AS \"id\", \"small_id\" AS \"small_id\", \"category_id\" AS \"category_id\", \"title\" AS \"title\", \"note\" AS \"note\", \"enabled\" AS \"enabled\", \"stock\" AS \"stock\"",
       [Some{D.write_int(p_id)}, Some{D.write_int(p_small)}], 7)
-    return D.select(~Row_add_default, ~decode_add_default, "add_default", result)
+    return R.decode_select(~Row_add_default, ~decode_add_default, "add_default", result)
 
 type Row_distinct_stock is Data:
   Row_distinct_stock{col_available: D.I64, col_enabled: Bool}
@@ -91,7 +91,7 @@ def q_distinct_stock(db: R.Db) -> IO(R.Outcome<List<&2, Row_distinct_stock>>):
       "select distinct CASE typeof(stock) WHEN 'integer' THEN CAST(stock AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"available\", CASE typeof(enabled) WHEN 'integer' THEN CAST(enabled AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"enabled\" from integration_items order by \"integration_items\".\"stock\" desc nulls first, \"integration_items\".\"enabled\" asc nulls last",
       "select distinct \"stock\" AS \"available\", \"enabled\" AS \"enabled\" from integration_items order by \"integration_items\".\"stock\" desc nulls first, \"integration_items\".\"enabled\" asc nulls last",
       [], 2)
-    return D.select(~Row_distinct_stock, ~decode_distinct_stock, "distinct_stock", result)
+    return R.decode_select(~Row_distinct_stock, ~decode_distinct_stock, "distinct_stock", result)
 
 type Row_find_escaped_note is Data:
   Row_find_escaped_note{col_id: D.I64, col_note: Maybe<&2, String>}
@@ -111,7 +111,7 @@ def q_find_escaped_note(db: R.Db, p_pattern: Maybe<&2, String>) -> IO(R.Outcome<
       "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\" from integration_items where note like ?1 escape '~' order by \"integration_items\".\"id\" asc nulls last",
       "select \"id\" AS \"id\", \"note\" AS \"note\" from integration_items where note like $1 escape '~' order by \"integration_items\".\"id\" asc nulls last",
       [Maybe.map(&2, String, String, D.write_text, p_pattern)], 2)
-    return D.select(~Row_find_escaped_note, ~decode_find_escaped_note, "find_escaped_note", result)
+    return R.decode_select(~Row_find_escaped_note, ~decode_find_escaped_note, "find_escaped_note", result)
 
 type Row_find_note is Data:
   Row_find_note{col_id: D.I64, col_note: Maybe<&2, String>}
@@ -131,7 +131,7 @@ def q_find_note(db: R.Db, p_note: Maybe<&2, String>) -> IO(R.Outcome<List<&2, Ro
       "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\" from integration_items where note = ?1 order by \"integration_items\".\"id\" asc nulls last",
       "select \"id\" AS \"id\", \"note\" AS \"note\" from integration_items where note = $1 order by \"integration_items\".\"id\" asc nulls last",
       [Maybe.map(&2, String, String, D.write_text, p_note)], 2)
-    return D.select(~Row_find_note, ~decode_find_note, "find_note", result)
+    return R.decode_select(~Row_find_note, ~decode_find_note, "find_note", result)
 
 type Row_matching_items is Data:
   Row_matching_items{col_id: D.I64, col_title: String}
@@ -151,7 +151,7 @@ def q_matching_items(db: R.Db, p_first: D.I64, p_second: D.I64, p_pattern: Strin
       "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", title AS \"title\" from integration_items where not ( id not in ( ?1 , ?2 , ?1 ) or title not like ?3 ) order by \"integration_items\".\"id\" desc nulls first",
       "select \"id\" AS \"id\", \"title\" AS \"title\" from integration_items where not ( id not in ( $1::bigint , $2::bigint , $1::bigint ) or title not like $3 ) order by \"integration_items\".\"id\" desc nulls first",
       [Some{D.write_int(p_first)}, Some{D.write_int(p_second)}, Some{D.write_text(p_pattern)}], 2)
-    return D.select(~Row_matching_items, ~decode_matching_items, "matching_items", result)
+    return R.decode_select(~Row_matching_items, ~decode_matching_items, "matching_items", result)
 
 type Row_mixed_width is Data:
   Row_mixed_width{col_id: D.I64, col_small_id: D.I64}
@@ -171,7 +171,7 @@ def q_mixed_width(db: R.Db, p_shared: D.I64) -> IO(R.Outcome<List<&2, Row_mixed_
       "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", CASE typeof(small_id) WHEN 'integer' THEN CAST(small_id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"small_id\" from integration_items where small_id = ?1 or id = ?1 order by \"integration_items\".\"id\" asc nulls last",
       "select \"id\" AS \"id\", \"small_id\" AS \"small_id\" from integration_items where small_id = $1::bigint or id = $1::bigint order by \"integration_items\".\"id\" asc nulls last",
       [Some{D.write_int(p_shared)}], 2)
-    return D.select(~Row_mixed_width, ~decode_mixed_width, "mixed_width", result)
+    return R.decode_select(~Row_mixed_width, ~decode_mixed_width, "mixed_width", result)
 
 type Row_notes_nulls_first is Data:
   Row_notes_nulls_first{col_id: D.I64, col_note: Maybe<&2, String>}
@@ -191,7 +191,7 @@ def q_notes_nulls_first(db: R.Db) -> IO(R.Outcome<List<&2, Row_notes_nulls_first
       "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\" from integration_items order by \"integration_items\".\"note\" asc nulls first, \"integration_items\".\"id\" asc nulls last",
       "select \"id\" AS \"id\", \"note\" AS \"note\" from integration_items order by \"integration_items\".\"note\" asc nulls first, \"integration_items\".\"id\" asc nulls last",
       [], 2)
-    return D.select(~Row_notes_nulls_first, ~decode_notes_nulls_first, "notes_nulls_first", result)
+    return R.decode_select(~Row_notes_nulls_first, ~decode_notes_nulls_first, "notes_nulls_first", result)
 
 type Row_notes_nulls_last is Data:
   Row_notes_nulls_last{col_id: D.I64, col_note: Maybe<&2, String>}
@@ -211,7 +211,7 @@ def q_notes_nulls_last(db: R.Db) -> IO(R.Outcome<List<&2, Row_notes_nulls_last>>
       "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\" from integration_items order by \"integration_items\".\"note\" desc nulls last, \"integration_items\".\"id\" asc nulls last",
       "select \"id\" AS \"id\", \"note\" AS \"note\" from integration_items order by \"integration_items\".\"note\" desc nulls last, \"integration_items\".\"id\" asc nulls last",
       [], 2)
-    return D.select(~Row_notes_nulls_last, ~decode_notes_nulls_last, "notes_nulls_last", result)
+    return R.decode_select(~Row_notes_nulls_last, ~decode_notes_nulls_last, "notes_nulls_last", result)
 
 type Row_page_items is Data:
   Row_page_items{col_id: D.I64, col_title: String, col_note: Maybe<&2, String>, col_enabled: Bool}
@@ -237,7 +237,7 @@ def q_page_items(db: R.Db, +p_lo: D.I64, +p_hi: D.I64, +p_pattern: String, +p_ex
         "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", title AS \"title\", note AS \"note\", CASE typeof(enabled) WHEN 'integer' THEN CAST(enabled AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"enabled\" from integration_items where ( id between ?1 and ?2 and title like ?3 escape '~' ) or ( not ( id in ( ?4 ) ) and title = 'untitled' ) order by \"integration_items\".\"id\" asc nulls last limit ?5 offset ?6",
         "select \"id\" AS \"id\", \"title\" AS \"title\", \"note\" AS \"note\", \"enabled\" AS \"enabled\" from integration_items where ( id between $1::bigint and $2::bigint and title like $3 escape '~' ) or ( not ( id in ( $4::bigint ) ) and title = 'untitled' ) order by \"integration_items\".\"id\" asc nulls last limit $5::bigint offset $6::bigint",
         [Some{D.write_int(p_lo)}, Some{D.write_int(p_hi)}, Some{D.write_text(p_pattern)}, Some{D.write_int(p_excluded)}, Some{D.write_int(p_count)}, Some{D.write_int(p_skip)}], 4)
-      return D.select(~Row_page_items, ~decode_page_items, "page_items", result)
+      return R.decode_select(~Row_page_items, ~decode_page_items, "page_items", result)
   act(db)
 
 type Row_remove_outside is Data:
@@ -257,7 +257,7 @@ def q_remove_outside(db: R.Db, p_lo: D.I64, p_hi: D.I64) -> IO(R.Outcome<List<&2
       "delete from integration_items where id not between ?1 and ?2 returning CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\"",
       "delete from integration_items where id not between $1::bigint and $2::bigint returning \"id\" AS \"id\"",
       [Some{D.write_int(p_lo)}, Some{D.write_int(p_hi)}], 1)
-    return D.select(~Row_remove_outside, ~decode_remove_outside, "remove_outside", result)
+    return R.decode_select(~Row_remove_outside, ~decode_remove_outside, "remove_outside", result)
 
 type Row_update_note is Data:
   Row_update_note{col_id: D.I64, col_note: Maybe<&2, String>}
@@ -277,7 +277,7 @@ def q_update_note(db: R.Db, p_note: Maybe<&2, String>, p_id: D.I64) -> IO(R.Outc
       "update integration_items set note = ?1 where id = ?2 or id = ?2 returning CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\"",
       "update integration_items set note = $1 where id = $2::bigint or id = $2::bigint returning \"id\" AS \"id\", \"note\" AS \"note\"",
       [Maybe.map(&2, String, String, D.write_text, p_note), Some{D.write_int(p_id)}], 2)
-    return D.select(~Row_update_note, ~decode_update_note, "update_note", result)
+    return R.decode_select(~Row_update_note, ~decode_update_note, "update_note", result)
 
 type Row_update_stock is Data:
   Row_update_stock{col_stock: D.I64}
@@ -296,4 +296,4 @@ def q_update_stock(db: R.Db, p_stock: D.I64, p_id: D.I64) -> IO(R.Outcome<List<&
       "update integration_items set stock = ?1 where id = ?2 returning CASE typeof(stock) WHEN 'integer' THEN CAST(stock AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"stock\"",
       "update integration_items set stock = $1::bigint where id = $2::bigint returning \"stock\" AS \"stock\"",
       [Some{D.write_int(p_stock)}, Some{D.write_int(p_id)}], 1)
-    return D.select(~Row_update_stock, ~decode_update_stock, "update_stock", result)
+    return R.decode_select(~Row_update_stock, ~decode_update_stock, "update_stock", result)

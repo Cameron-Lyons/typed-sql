@@ -1,6 +1,6 @@
 import Base
 import bend-kit-int@0.2.0.0/int.bend as Int
-import ./runtime.bend as R
+import ./rows.bend as R
 
 def I64() -> Data:
   Int.I64
@@ -27,7 +27,7 @@ def write_bool(value: Bool) -> String:
     case True{}: "1"
 
 def Checked(-A: Data) -> Data:
-  Result<&2, &2, String, A>
+  R.Checked(A)
 
 def read_text(text: String) -> Checked(String):
   Done{text}
@@ -84,20 +84,7 @@ def read_rows_into(~A: Data, ~read_row: R.Row -> Checked(A), rows: R.Rows, resul
 def read_rows(~A: Data, ~read_row: R.Row -> Checked(A), rows: R.Rows) -> Checked(List<&2, A>):
   read_rows_into(~A, ~read_row, rows, Done{Nil{}})
 
-def decoded(-A: Data, db: R.Db, name: String, result: Checked(A)) -> R.Outcome<A>:
-  match result:
-    case Fail{err}: R.Bad{db, name ++ ": " ++ err}
-    case Done{value}: R.Good{db, value}
-
-def select(~A: Data, ~read_row: R.Row -> Checked(A), name: String, result: R.Outcome<R.Rows>) -> R.Outcome<List<&2, A>>:
-  match result:
-    case R.Disconnected{err}: R.Disconnected{name ++ ": " ++ err}
-    case R.Bad{db, err}: R.Bad{db, name ++ ": " ++ err}
-    case R.Good{db, rows}: decoded(List<&2, A>, db, name, read_rows(~A, ~read_row, rows))
-
-def command(name: String, result: R.Outcome<R.Rows>) -> R.Outcome<Unit>:
-  match result:
-    case R.Disconnected{err}: R.Disconnected{name ++ ": " ++ err}
-    case R.Bad{db, err}: R.Bad{db, name ++ ": " ++ err}
-    case R.Good{db, Nil{}}: R.Good{db, Unit{}}
-    case R.Good{db, Con{_, _}}: R.Bad{db, name ++ ": command unexpectedly returned rows"}
+def expect_empty(rows: R.Rows) -> Checked(Unit):
+  match rows:
+    case Nil{}: Done{Unit{}}
+    case Con{_, _}: Fail{"command unexpectedly returned rows"}

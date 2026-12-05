@@ -9,7 +9,7 @@ def q_add_book(db: R.Db, p_id: D.I64, p_title: String, p_author: Maybe<&2, Strin
       "insert into books ( id , title , author , in_print ) values ( ?1 , ?2 , ?3 , ?4 )",
       "insert into books ( id , title , author , in_print ) values ( $1::bigint , $2 , $3 , $4 )",
       [Some{D.write_int(p_id)}, Some{D.write_text(p_title)}, Maybe.map(&2, String, String, D.write_text, p_author), Some{D.write_bool(p_in_print)}], 0)
-    return D.command("add_book", result)
+    return R.decode_command("add_book", result)
 
 type Row_find_book is Data:
   Row_find_book{col_title: String, col_author: Maybe<&2, String>, col_in_print: Bool}
@@ -30,4 +30,4 @@ def q_find_book(db: R.Db, p_title: String) -> IO(R.Outcome<List<&2, Row_find_boo
       "select title AS \"title\", author AS \"author\", CASE typeof(in_print) WHEN 'integer' THEN CAST(in_print AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"in_print\" from books where title = ?1",
       "select \"title\" AS \"title\", \"author\" AS \"author\", \"in_print\" AS \"in_print\" from books where title = $1",
       [Some{D.write_text(p_title)}], 3)
-    return D.select(~Row_find_book, ~decode_find_book, "find_book", result)
+    return R.decode_select(~Row_find_book, ~decode_find_book, "find_book", result)

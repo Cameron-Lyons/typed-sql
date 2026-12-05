@@ -1,9 +1,10 @@
 # Package entry for publishing to BendHub:
-#   bend package.bend --publish cameron-lyons-typed-sql@0.1.0.0
-# Ships every library module imported here, including runtime.bend and decode.bend.
+#   bend package.bend --publish cameron-lyons-typed-sql@0.2.0.0
+# Ships every library module imported here, including rows.bend, runtime.bend, and decode.bend.
 # Consumers import modules directly, for example:
-#   import cameron-lyons-typed-sql@0.1.0.0/runtime.bend as R
-#   import cameron-lyons-typed-sql@0.1.0.0/decode.bend as D
+#   import cameron-lyons-typed-sql@0.2.0.0/rows.bend as Rows
+#   import cameron-lyons-typed-sql@0.2.0.0/runtime.bend as R
+#   import cameron-lyons-typed-sql@0.2.0.0/decode.bend as D
 import Base
 import ./model.bend as Model
 import ./lexer.bend as Lexer
@@ -12,6 +13,7 @@ import ./binding.bend as Binding
 import ./checker.bend as Checker
 import ./generate.bend as Generate
 import ./scripts.bend as Scripts
+import ./rows.bend as Rows
 import ./runtime.bend as Runtime
 import ./decode.bend as Decode
 import ./migrations.bend as Migrations

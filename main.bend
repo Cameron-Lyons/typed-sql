@@ -96,6 +96,49 @@ def read_migrations(names: F.Strings, +dir: String, acc: S.History) -> IO(S.Hist
         m : S.Migration <- F.checked(S.Migration, path, S.parse(name, source))
         read_migrations(tail, dir, m <> acc)
 
+type MigrateMode is Data:
+  MigrateApply{}
+  MigrateDryRun{}
+  MigrateStatus{}
+
+def print_status_entry(entry: Mig.StatusEntry) -> IO(Unit):
+  match entry:
+    case Mig.StatusEntry{_, name, Mig.Applied{Some{ts}}}:
+      IO.print(name ++ ": applied (" ++ ts ++ ")")
+    case Mig.StatusEntry{_, name, Mig.Applied{None{}}}:
+      IO.print(name ++ ": applied (unknown)")
+    case Mig.StatusEntry{_, name, Mig.Pending{}}:
+      IO.print(name ++ ": pending")
+
+def print_statuses(entries: Mig.Statuses) -> IO(Unit):
+  match entries:
+    case Nil{}: IO.pure(Unit, Unit{})
+    case entry <> rest:
+      do IO<Unit>:
+        print_status_entry(entry)
+        print_statuses(rest)
+
+def print_pending_names(xs: S.History) -> IO(Unit):
+  match xs:
+    case Nil{}: IO.pure(Unit, Unit{})
+    case S.Migration{_, name, _, _} <> rest:
+      do IO<Unit>:
+        IO.print("  " ++ name)
+        print_pending_names(rest)
+
+def print_dry_run(todo: S.History) -> IO(Unit):
+  match todo:
+    case Nil{}: IO.print("Dry run: 0 pending migrations.")
+    case [S.Migration{_, name, _, _}]:
+      do IO<Unit>:
+        IO.print("Dry run: 1 pending migration:")
+        IO.print("  " ++ name)
+    case first <> rest:
+      +xs : S.History = first <> rest
+      do IO<Unit>:
+        IO.print("Dry run: " ++ Nat.show(List.length(&2, S.Migration, xs)) ++ " pending migrations:")
+        print_pending_names(xs)
+
 def migrated(r: R.Outcome<U32>) -> IO(Unit):
   match r:
     case R.Good{db, n}:
@@ -108,22 +151,107 @@ def migrated(r: R.Outcome<U32>) -> IO(Unit):
         IO.die(Unit, 1, why)
     case R.Disconnected{why}: IO.die(Unit, 1, why)
 
-def with_db(r: Result<&1, &1, String, R.Db>, ms: S.History) -> IO(Unit):
+def dry_ran(r: R.Outcome<S.History>) -> IO(Unit):
   match r:
-    case Fail{why}: IO.die(Unit, 1, why)
-    case Done{db}:
+    case R.Good{db, todo}:
+      do IO<Unit>:
+        R.close(db)
+        print_dry_run(todo)
+    case R.Bad{db, why}:
+      do IO<Unit>:
+        R.close(db)
+        IO.die(Unit, 1, why)
+    case R.Disconnected{why}: IO.die(Unit, 1, why)
+
+def status_checked(r: R.Outcome<Mig.Statuses>) -> IO(Unit):
+  match r:
+    case R.Good{db, entries}:
+      do IO<Unit>:
+        R.close(db)
+        print_statuses(entries)
+    case R.Bad{db, why}:
+      do IO<Unit>:
+        R.close(db)
+        IO.die(Unit, 1, why)
+    case R.Disconnected{why}: IO.die(Unit, 1, why)
+
+def run_migrate_mode(mode: MigrateMode, ms: S.History, db: R.Db) -> IO(Unit):
+  match mode:
+    case MigrateApply{}:
       do IO<Unit>:
         result : R.Outcome<U32> <- Mig.apply(ms, db)
         migrated(result)
+    case MigrateDryRun{}:
+      do IO<Unit>:
+        result : R.Outcome<S.History> <- Mig.dry_run(ms, db)
+        dry_ran(result)
+    case MigrateStatus{}:
+      do IO<Unit>:
+        result : R.Outcome<Mig.Statuses> <- Mig.status(ms, db)
+        status_checked(result)
 
-def migrate(+dir: String, open_db: IO(Result<&1, &1, String, R.Db>)) -> IO(Unit):
-  do IO<Unit>:
+def with_db(mode: MigrateMode, r: Result<&1, &1, String, R.Db>, ms: S.History) -> IO(Unit):
+  match r:
+    case Fail{why}: IO.die(Unit, 1, why)
+    case Done{db}: run_migrate_mode(mode, ms, db)
+
+def load_migrations(+dir: String) -> IO(S.History):
+  do IO<S.History>:
     +names : F.Strings <- F.sql_files(dir)
     F.checked(Unit, dir, M.require(Bool.not(List.is_empty(&2, String, names)), "no .sql migration files"))
     ms : S.History <- read_migrations(names, dir, Nil{})
-    ordered : S.History <- F.checked(S.History, dir, S.ordered(ms))
+    F.checked(S.History, dir, S.ordered(ms))
+
+def migrate(mode: MigrateMode, +dir: String, open_db: IO(Result<&1, &1, String, R.Db>)) -> IO(Unit):
+  do IO<Unit>:
+    ordered : S.History <- load_migrations(dir)
     r : Result<&1, &1, String, R.Db> <- open_db
-    with_db(r, ordered)
+    with_db(mode, r, ordered)
+
+def sqlite_missing_parent(path: String, parent_stat: Result<&1, &1, U32 & String, Fs.Info>, mode: MigrateMode, ordered: S.History) -> IO(Unit):
+  match parent_stat:
+    case Done{Fs.Info{Fs.Directory{}, _, _}}:
+      match mode:
+        case MigrateStatus{}: print_statuses(Mig.pending_statuses_go(ordered, Nil{}))
+        case MigrateDryRun{}: print_dry_run(ordered)
+        case MigrateApply{}: IO.die(Unit, 1, path ++ ": unexpected mode")
+    case Done{_}: IO.die(Unit, 1, path ++ ": parent is not a directory")
+    case Fail{(_, msg)}: IO.die(Unit, 1, path ++ ": " ++ msg)
+
+def sqlite_readonly_stat(+path: String, st: Result<&1, &1, U32 & String, Fs.Info>, mode: MigrateMode, ordered: S.History) -> IO(Unit):
+  match st:
+    case Done{_}:
+      do IO<Unit>:
+        r : Result<&1, &1, String, R.Db> <- R.open_sqlite(path)
+        with_db(mode, r, ordered)
+    case Fail{(2, _)}:
+      do IO<Unit>:
+        parent_stat : Result<&1, &1, U32 & String, Fs.Info> <- Fs.stat(F.output_parent(String.reverse(path)))
+        sqlite_missing_parent(path, parent_stat, mode, ordered)
+    case Fail{(_, msg)}: IO.die(Unit, 1, path ++ ": " ++ msg)
+
+def sqlite_readonly(special: Bool, +path: String, mode: MigrateMode, ordered: S.History) -> IO(Unit):
+  match special:
+    case True{}:
+      do IO<Unit>:
+        r : Result<&1, &1, String, R.Db> <- R.open_sqlite(path)
+        with_db(mode, r, ordered)
+    case False{}:
+      do IO<Unit>:
+        st : Result<&1, &1, U32 & String, Fs.Info> <- Fs.stat(path)
+        sqlite_readonly_stat(path, st, mode, ordered)
+
+def migrate_sqlite(mode: MigrateMode, +path: String, +dir: String) -> IO(Unit):
+  match mode:
+    case MigrateApply{}: migrate(MigrateApply{}, dir, R.open_sqlite(path))
+    case MigrateDryRun{}:
+      do IO<Unit>:
+        ordered : S.History <- load_migrations(dir)
+        sqlite_readonly(String.eq(path, ":memory:") || String.is_empty(path), path, MigrateDryRun{}, ordered)
+    case MigrateStatus{}:
+      do IO<Unit>:
+        ordered : S.History <- load_migrations(dir)
+        sqlite_readonly(String.eq(path, ":memory:") || String.is_empty(path), path, MigrateStatus{}, ordered)
 
 def env_value(r: Result<&1, &1, U32 & String, String>, fallback: String) -> String:
   match r:
@@ -198,17 +326,21 @@ def pg_open() -> IO(Result<&1, &1, String, R.Db>):
     R.open_postgres_config(R.PgConfig{host, port, tls, user, password, database, timeout_ms})
 
 def version() -> String:
-  "typed-sql 0.1.0"
+  "typed-sql 0.2.0"
 
 def usage() -> String:
   "typed-sql check SCHEMA.sql QUERY_DIR\n"
     ++ "typed-sql generate [--check] [--package PACKAGE] SCHEMA.sql QUERY_DIR OUTPUT.bend [LIB_DIR]\n"
-    ++ "typed-sql migrate sqlite DATABASE MIGRATION_DIR\n"
-    ++ "typed-sql migrate postgres MIGRATION_DIR\n"
+    ++ "typed-sql migrate [--dry-run] sqlite DATABASE MIGRATION_DIR\n"
+    ++ "typed-sql migrate [--dry-run] postgres MIGRATION_DIR\n"
+    ++ "typed-sql migrate status sqlite DATABASE MIGRATION_DIR\n"
+    ++ "typed-sql migrate status postgres MIGRATION_DIR\n"
     ++ "typed-sql --help | -h | help\n"
     ++ "typed-sql --version | -V\n\n"
     ++ "generate --check verifies that OUTPUT.bend is current without changing it.\n"
     ++ "generate --package emits BendHub imports (<name>@<a>.<b>.<c>.<d> or 0x<hex>) instead of local LIB_DIR.\n"
+    ++ "migrate --dry-run validates history and lists pending migrations without modifying the database.\n"
+    ++ "migrate status validates history and prints applied/pending status without modifying the database.\n"
     ++ "migrate postgres reads PGHOST, PGPORT, PGUSER, PGDATABASE, PGPASSWORD, PGSSLMODE,\n"
     ++ "and PGCONNECT_TIMEOUT (seconds) or TYPED_SQL_PG_TIMEOUT_MS (milliseconds, default 10000)."
 
@@ -255,21 +387,42 @@ def generate_options(args: List<String>, program: String, verify: Bool, pkg: May
         case _ _: IO.die(Unit, 2, usage)
     case rest: generate_args(pkg, program, rest, verify)
 
-def sqlite_args(args: List<String>) -> IO(Unit):
+def sqlite_args(mode: MigrateMode, args: List<String>) -> IO(Unit):
   match args:
-    case [path, dir]: migrate(dir, R.open_sqlite(path))
+    case [path, dir]: migrate_sqlite(mode, path, dir)
     case _: IO.die(Unit, 2, usage)
 
-def postgres_args(args: List<String>) -> IO(Unit):
+def postgres_args(mode: MigrateMode, args: List<String>) -> IO(Unit):
   match args:
-    case [dir]: migrate(dir, pg_open)
+    case [dir]: migrate(mode, dir, pg_open)
+    case _: IO.die(Unit, 2, usage)
+
+def migrate_kind(arg: String) -> U32:
+  match arg:
+    case "sqlite": 1
+    case "postgres": 2
+    case "--dry-run": 3
+    case "status": 4
+    case _: 0
+
+def migrate_backend(mode: MigrateMode, args: List<String>) -> IO(Unit):
+  match args:
+    case "sqlite" <> rest: sqlite_args(mode, rest)
+    case "postgres" <> rest: postgres_args(mode, rest)
+    case _: IO.die(Unit, 2, usage)
+
+def migrate_dispatch(kind: U32, rest: List<String>) -> IO(Unit):
+  match kind:
+    case 1: sqlite_args(MigrateApply{}, rest)
+    case 2: postgres_args(MigrateApply{}, rest)
+    case 3: migrate_backend(MigrateDryRun{}, rest)
+    case 4: migrate_backend(MigrateStatus{}, rest)
     case _: IO.die(Unit, 2, usage)
 
 def migrate_args(args: List<String>) -> IO(Unit):
   match args:
-    case "sqlite" <> rest: sqlite_args(rest)
-    case "postgres" <> rest: postgres_args(rest)
-    case _: IO.die(Unit, 2, usage)
+    case first <> rest: migrate_dispatch(migrate_kind(first), rest)
+    case Nil{}: IO.die(Unit, 2, usage)
 
 # Classify the command before matching its arguments. Deep, overlapping
 # string/list patterns otherwise expand the compiler's decision tree.

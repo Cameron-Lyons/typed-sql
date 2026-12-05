@@ -2,6 +2,21 @@
 
 All notable changes to `typed-sql` are documented in this file.
 
+## [0.2.0] - 2026-12-05
+
+BendHub package `cameron-lyons-typed-sql@0.2.0.0`.
+
+### Added
+- Pure root module `rows.bend` (`Cell`, `Row`, `Rows`, `Checked`) so `decode.bend` and `tests/decode.bend` have zero foreign dependencies and pass `bend --check-only` (`ALL PROOFS CHECK`); included `rows.bend` in `package.bend`, `files.bend` library checks, and release tarballs.
+- Pure command empty-row check `D.expect_empty` in `decode.bend`, with `R.decode_select` and `R.decode_command` wrappers in `runtime.bend` preserving `R.Outcome` (`R.Good`, `R.Bad`, `R.Disconnected`) compatibility.
+- Migration timestamp tracking (`applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP`) in `_bend_migrations`, with automatic in-place upgrade (`ALTER TABLE _bend_migrations ADD COLUMN applied_at TEXT`) for existing `v0.1.0` databases while preserving `NULL` on legacy rows.
+- Read-only `typed-sql migrate status <sqlite DB|postgres> MIGRATION_DIR` and `typed-sql migrate --dry-run <sqlite DB|postgres> MIGRATION_DIR` CLI commands plus `Mig.status` and `Mig.dry_run` library helpers; both validate full-source history without mutating the database or creating `_bend_migrations` (or an uncreated SQLite file).
+- Concurrent `IO.fork` migration lock contention tests in `tests/migrations.bend` for both SQLite (`BEGIN IMMEDIATE` / `busy_timeout` / `SQLITE_BUSY` retry serialization) and PostgreSQL (`pg_advisory_xact_lock` racing and fresh `READ COMMITTED` snapshot verification).
+- Live GitHub Actions CI tests for PostgreSQL 18 `SCRAM-SHA-256` authentication and `PGSSLMODE=verify-full` TLS certificate/hostname verification (both `SSL_CERT_FILE` and system CA trust store), plus `rows.bend`, `decode.bend`, and `tests/decode.bend` `--check-only` proof checks.
+
+### Changed
+- Bumped CLI `--version` output to `typed-sql 0.2.0` and updated generated query modules (`examples/queries.bend`, `tests/fixtures/generated.bend`) to call `R.decode_select` / `R.decode_command`.
+
 ## [0.1.0] - 2026-12-04
 
 Initial release of `typed-sql` for Bend 2 (tested with Bend 2.0.40; BendHub package `cameron-lyons-typed-sql@0.1.0.0`).

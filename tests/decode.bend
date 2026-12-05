@@ -1,6 +1,6 @@
 import Base
 import ../decode.bend as D
-import ../runtime.bend as R
+import ../rows.bend as R
 
 def check(ok: Bool, name: String) -> IO(Unit):
   match ok:
@@ -72,4 +72,6 @@ def main() -> IO(Unit):
     rows : R.Rows = [Some{"first"}] <> input_rows(20000n, [[Some{"last"}]])
     check(decoded_batch(D.read_rows(~String, ~string_row, rows), 20000n), "large result set preserves row order")
     check(rejected(List<&2, String>, D.read_rows(~String, ~string_row, [[Some{"ok"}], [None{}]])), "failure after a valid row")
+    check(Bool.not(rejected(Unit, D.expect_empty(Nil{}))), "empty rows accepted for command")
+    check(rejected(Unit, D.expect_empty([[Some{"unexpected"}]])), "non-empty rows rejected for command")
     IO.print("decoder checks passed")

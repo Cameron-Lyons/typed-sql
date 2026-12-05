@@ -5,15 +5,17 @@ import bend-kit-postgres@0.3.1.1/postgres.bend as Pg
 import bend-kit-postgres@0.3.1.1/codec.bend as Codec
 import bend-kit-bytes@0.3.3.1/bytes.bend as Bytes
 import bend-kit-encoding@0.5.0.1/encoding.bend as Enc
+import ./rows.bend as RowData
+import ./decode.bend as D
 
 def Cell() -> Data:
-  Maybe<&2, String>
+  RowData.Cell
 
 def Row() -> Data:
-  List<&2, Cell>
+  RowData.Row
 
 def Rows() -> Data:
-  List<&2, Row>
+  RowData.Rows
 
 type Db is Type:
   SQLite{db: U32}
@@ -25,6 +27,23 @@ type Outcome<-A: Data> is Type:
   Good{db: Db, value: A}
   Bad{db: Db, message: String}
   Disconnected{message: String}
+
+def decoded(-A: Data, db: Db, name: String, result: D.Checked(A)) -> Outcome<A>:
+  match result:
+    case Fail{err}: Bad{db, name ++ ": " ++ err}
+    case Done{value}: Good{db, value}
+
+def decode_select(~A: Data, ~read_row: Row -> D.Checked(A), name: String, result: Outcome<Rows>) -> Outcome<List<&2, A>>:
+  match result:
+    case Disconnected{err}: Disconnected{name ++ ": " ++ err}
+    case Bad{db, err}: Bad{db, name ++ ": " ++ err}
+    case Good{db, rows}: decoded(List<&2, A>, db, name, D.read_rows(~A, ~read_row, rows))
+
+def decode_command(name: String, result: Outcome<Rows>) -> Outcome<Unit>:
+  match result:
+    case Disconnected{err}: Disconnected{name ++ ": " ++ err}
+    case Bad{db, err}: Bad{db, name ++ ": " ++ err}
+    case Good{db, rows}: decoded(Unit, db, name, D.expect_empty(rows))
 
 # Actions thread the affine session through queries and stop at the first error.
 # Wrap a generated call as `db => q_name(db, args)` to compose it here.

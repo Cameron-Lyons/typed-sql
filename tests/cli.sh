@@ -7,8 +7,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 lib="$tmp/store/lib"
 mkdir -p "$tmp/bin" "$lib/examples" "$tmp/project" "$tmp/invalid.lib"
-cp "$root/runtime.bend" "$root/decode.bend" "$lib/"
-cp "$lib/runtime.bend" "$lib/decode.bend" "$tmp/invalid.lib/"
+cp "$root/runtime.bend" "$root/decode.bend" "$root/rows.bend" "$lib/"
+cp "$lib/runtime.bend" "$lib/decode.bend" "$lib/rows.bend" "$tmp/invalid.lib/"
 if [ "$#" -eq 0 ]; then
     bend "$root/main.bend" -o "$lib/typed-sql"
 else
@@ -58,19 +58,31 @@ expect_usage check "$schema"
 expect_usage generate --check "$schema" queries
 expect_usage generate --check --check "$schema" queries "$output"
 expect_usage generate --package
-expect_usage generate --package cameron-lyons-typed-sql@0.1.0.0 "$schema" queries
-expect_usage generate --package cameron-lyons-typed-sql@0.1.0.0 --package cameron-lyons-typed-sql@0.1.0.0 "$schema" queries "$output"
-expect_usage generate --package cameron-lyons-typed-sql@0.1.0.0 "$schema" queries "$output" "$lib"
+expect_usage generate --package cameron-lyons-typed-sql@0.2.0.0 "$schema" queries
+expect_usage generate --package cameron-lyons-typed-sql@0.2.0.0 --package cameron-lyons-typed-sql@0.2.0.0 "$schema" queries "$output"
+expect_usage generate --package cameron-lyons-typed-sql@0.2.0.0 "$schema" queries "$output" "$lib"
 expect_usage generate --check "$schema" queries "$output" "$lib" extra
+expect_usage migrate
 expect_usage migrate sqlite catalog.db
 expect_usage migrate postgres migrations extra
+expect_usage migrate status
+expect_usage migrate status sqlite catalog.db
+expect_usage migrate status postgres migrations extra
+expect_usage migrate --dry-run
+expect_usage migrate --dry-run sqlite catalog.db
+expect_usage migrate --dry-run postgres migrations extra
+expect_usage migrate --dry-run --dry-run sqlite catalog.db migrations
+expect_usage migrate --dry-run status sqlite catalog.db migrations
+expect_usage migrate status --dry-run sqlite catalog.db migrations
 
 typed-sql check "$schema" queries
-test "$(typed-sql --version)" = 'typed-sql 0.1.0'
-test "$(typed-sql -V)" = 'typed-sql 0.1.0'
+test "$(typed-sql --version)" = 'typed-sql 0.2.0'
+test "$(typed-sql -V)" = 'typed-sql 0.2.0'
 typed-sql --help >"$tmp/help"
 grep -Fq 'generate [--check]' "$tmp/help"
 grep -Fq -- '--package' "$tmp/help"
+grep -Fq -- '--dry-run' "$tmp/help"
+grep -Fq 'migrate status' "$tmp/help"
 grep -Fq -- '--version' "$tmp/help"
 grep -Fq 'PGCONNECT_TIMEOUT' "$tmp/help"
 grep -Fq 'TYPED_SQL_PG_TIMEOUT_MS' "$tmp/help"
@@ -94,19 +106,19 @@ test "$before" = "$(ls -ldin "$output")"
 
 # BendHub --package mode emits portable package imports without needing local
 # runtime files or importable directory names in the install/output paths.
-mkdir -p "$tmp/install.0.1.0" "$tmp/out.v0.1.0"
-cp "$lib/typed-sql" "$tmp/install.0.1.0/typed-sql"
-pkg_out="$tmp/out.v0.1.0/queries.bend"
-"$tmp/install.0.1.0/typed-sql" generate --package cameron-lyons-typed-sql@0.1.0.0 "$schema" queries "$pkg_out"
-grep -Fxq 'import cameron-lyons-typed-sql@0.1.0.0/runtime.bend as R' "$pkg_out"
-grep -Fxq 'import cameron-lyons-typed-sql@0.1.0.0/decode.bend as D' "$pkg_out"
-"$tmp/install.0.1.0/typed-sql" generate --check --package cameron-lyons-typed-sql@0.1.0.0 "$schema" queries "$pkg_out"
-"$tmp/install.0.1.0/typed-sql" generate --package cameron-lyons-typed-sql@0.1.0.0 --check "$schema" queries "$pkg_out"
-hash_out="$tmp/out.v0.1.0/hashed.bend"
-"$tmp/install.0.1.0/typed-sql" generate --package 0x0123456789abcdef0123456789abcdef "$schema" queries "$hash_out"
+mkdir -p "$tmp/install.0.2.0" "$tmp/out.v0.2.0"
+cp "$lib/typed-sql" "$tmp/install.0.2.0/typed-sql"
+pkg_out="$tmp/out.v0.2.0/queries.bend"
+"$tmp/install.0.2.0/typed-sql" generate --package cameron-lyons-typed-sql@0.2.0.0 "$schema" queries "$pkg_out"
+grep -Fxq 'import cameron-lyons-typed-sql@0.2.0.0/runtime.bend as R' "$pkg_out"
+grep -Fxq 'import cameron-lyons-typed-sql@0.2.0.0/decode.bend as D' "$pkg_out"
+"$tmp/install.0.2.0/typed-sql" generate --check --package cameron-lyons-typed-sql@0.2.0.0 "$schema" queries "$pkg_out"
+"$tmp/install.0.2.0/typed-sql" generate --package cameron-lyons-typed-sql@0.2.0.0 --check "$schema" queries "$pkg_out"
+hash_out="$tmp/out.v0.2.0/hashed.bend"
+"$tmp/install.0.2.0/typed-sql" generate --package 0x0123456789abcdef0123456789abcdef "$schema" queries "$hash_out"
 grep -Fxq 'import 0x0123456789abcdef0123456789abcdef/runtime.bend as R' "$hash_out"
 grep -Fxq 'import 0x0123456789abcdef0123456789abcdef/decode.bend as D' "$hash_out"
-"$tmp/install.0.1.0/typed-sql" generate --check --package 0x0123456789abcdef0123456789abcdef "$schema" queries "$hash_out"
+"$tmp/install.0.2.0/typed-sql" generate --check --package 0x0123456789abcdef0123456789abcdef "$schema" queries "$hash_out"
 for bad_pkg in 'typed-sql@0.1.0' 'Bad@0.1.0.0' '0x' '0xABCDEF' 'typed-sql@0.1.0.0/sub'; do
     expect_error 'BendHub package' typed-sql generate --package "$bad_pkg" "$schema" queries "$pkg_out"
 done
@@ -135,6 +147,8 @@ expect_error 'output filename' typed-sql generate "$schema" queries generated/2b
 cmp "$tmp/expected.bend" generated/2bad.bend
 expect_error 'replace its own' typed-sql generate "$schema" queries "$lib/runtime.bend"
 cmp "$root/runtime.bend" "$lib/runtime.bend"
+expect_error 'replace its own' typed-sql generate "$schema" queries "$lib/rows.bend"
+cmp "$root/rows.bend" "$lib/rows.bend"
 printf '%s\n' 'SELECT missing FROM books;' >queries/invalid.sql
 expect_error 'unknown column' typed-sql generate "$schema" queries "$output"
 cmp "$tmp/expected.bend" "$output"
@@ -167,11 +181,21 @@ mkdir -p empty-migrations/nested.sql
 printf 'not sql\n' >empty-migrations/README.txt
 expect_error 'no .sql migration files' typed-sql migrate sqlite unopened-empty.db empty-migrations
 test ! -e unopened-empty.db
+expect_error 'no .sql migration files' typed-sql migrate status sqlite unopened-empty.db empty-migrations
+test ! -e unopened-empty.db
+expect_error 'no .sql migration files' typed-sql migrate --dry-run sqlite unopened-empty.db empty-migrations
+test ! -e unopened-empty.db
 expect_error 'no .sql migration files' env PGPORT=invalid typed-sql migrate postgres empty-migrations
+expect_error 'no .sql migration files' env PGPORT=invalid typed-sql migrate status postgres empty-migrations
+expect_error 'no .sql migration files' env PGPORT=invalid typed-sql migrate --dry-run postgres empty-migrations
 mkdir duplicates
 cp migrations/001_books.sql duplicates/001_books.sql
 cp migrations/001_books.sql duplicates/1_duplicate.sql
 expect_error 'duplicate migration version' typed-sql migrate sqlite unopened.db duplicates
+test ! -e unopened.db
+expect_error 'duplicate migration version' typed-sql migrate status sqlite unopened.db duplicates
+test ! -e unopened.db
+expect_error 'duplicate migration version' typed-sql migrate --dry-run sqlite unopened.db duplicates
 test ! -e unopened.db
 expect_error 'duplicate migration version' env PGPORT=invalid typed-sql migrate postgres duplicates
 expect_error 'PGCONNECT_TIMEOUT' env PGCONNECT_TIMEOUT=invalid typed-sql migrate postgres migrations
@@ -197,8 +221,79 @@ test ! -e injected-backtick
 cat >>migrations/002_catalog.sql <<'SQL'
 INSERT INTO books (id, title, author, in_print) VALUES (2, 'Café � 🐈', NULL, FALSE);
 SQL
+# Fresh DB status and --dry-run must report all migrations pending without creating the file.
+typed-sql migrate status sqlite catalog.db migrations >"$tmp/status-fresh"
+printf '%s\n' '001_books.sql: pending' '002_catalog.sql: pending' >"$tmp/status-fresh-expected"
+diff -u "$tmp/status-fresh-expected" "$tmp/status-fresh"
+test ! -e catalog.db
+typed-sql migrate --dry-run sqlite catalog.db migrations >"$tmp/dry-fresh"
+printf '%s\n' 'Dry run: 2 pending migrations:' '  001_books.sql' '  002_catalog.sql' >"$tmp/dry-fresh-expected"
+diff -u "$tmp/dry-fresh-expected" "$tmp/dry-fresh"
+test ! -e catalog.db
+
+# Existing empty DB file must not be written to by status or --dry-run.
+: >empty.db
+typed-sql migrate status sqlite empty.db migrations >"$tmp/status-empty"
+diff -u "$tmp/status-fresh-expected" "$tmp/status-empty"
+typed-sql migrate --dry-run sqlite empty.db migrations >"$tmp/dry-empty"
+diff -u "$tmp/dry-fresh-expected" "$tmp/dry-empty"
+test ! -s empty.db
+
+# Missing parent directory fails cleanly on read-only modes.
+expect_error 'no-such-dir/fresh.db' typed-sql migrate status sqlite no-such-dir/fresh.db migrations
+expect_error 'no-such-dir/fresh.db' typed-sql migrate --dry-run sqlite no-such-dir/fresh.db migrations
+
 typed-sql migrate sqlite catalog.db migrations
 test "$(typed-sql migrate sqlite catalog.db migrations)" = 'Applied 0 migrations.'
+test "$(typed-sql migrate --dry-run sqlite catalog.db migrations)" = 'Dry run: 0 pending migrations.'
+typed-sql migrate status sqlite catalog.db migrations >"$tmp/status-applied"
+grep -Fq '001_books.sql: applied (' "$tmp/status-applied"
+grep -Fq '002_catalog.sql: applied (' "$tmp/status-applied"
+! grep -Fq 'applied (unknown)' "$tmp/status-applied"
+
+# Pending third migration shows in status and --dry-run without mutating the database.
+printf '%s\n' "INSERT INTO books (id, title, author, in_print) VALUES (3, 'Pending Book', NULL, TRUE);" >migrations/003_extra.sql
+typed-sql migrate status sqlite catalog.db migrations >"$tmp/status-partial"
+grep -Fq '001_books.sql: applied (' "$tmp/status-partial"
+grep -Fq '002_catalog.sql: applied (' "$tmp/status-partial"
+grep -Fxq '003_extra.sql: pending' "$tmp/status-partial"
+typed-sql migrate --dry-run sqlite catalog.db migrations >"$tmp/dry-one"
+printf '%s\n' 'Dry run: 1 pending migration:' '  003_extra.sql' >"$tmp/dry-one-expected"
+diff -u "$tmp/dry-one-expected" "$tmp/dry-one"
+typed-sql migrate status sqlite catalog.db migrations >"$tmp/status-partial-after"
+diff -u "$tmp/status-partial" "$tmp/status-partial-after"
+rm migrations/003_extra.sql
+
+# Checksum mismatch and missing applied migration fail cleanly in status and --dry-run.
+cp migrations/002_catalog.sql "$tmp/002_catalog.sql.orig"
+printf '%s\n' '-- edited' >>migrations/002_catalog.sql
+expect_error 'differs' typed-sql migrate status sqlite catalog.db migrations
+expect_error 'differs' typed-sql migrate --dry-run sqlite catalog.db migrations
+cp "$tmp/002_catalog.sql.orig" migrations/002_catalog.sql
+mkdir only-one
+cp migrations/001_books.sql only-one/
+expect_error 'missing' typed-sql migrate status sqlite catalog.db only-one
+expect_error 'missing' typed-sql migrate --dry-run sqlite catalog.db only-one
+
+# Legacy v0.1.0 SQLite DB without applied_at upgrades cleanly on migrate and stays untouched on status/--dry-run.
+if command -v sqlite3 >/dev/null 2>&1; then
+    mkdir legacy-migrations
+    printf '%s' 'CREATE TABLE legacy_t(id BIGINT PRIMARY KEY);' >legacy-migrations/001_init.sql
+    printf '%s' 'INSERT INTO legacy_t VALUES (1);' >legacy-migrations/002_seed.sql
+    sqlite3 legacy.db "CREATE TABLE _bend_migrations (version BIGINT NOT NULL PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL); CREATE TABLE legacy_t(id BIGINT PRIMARY KEY); INSERT INTO _bend_migrations (version, name, source) VALUES (1, '001_init.sql', 'CREATE TABLE legacy_t(id BIGINT PRIMARY KEY);');"
+    typed-sql migrate status sqlite legacy.db legacy-migrations >"$tmp/legacy-status-before"
+    printf '%s\n' '001_init.sql: applied (unknown)' '002_seed.sql: pending' >"$tmp/legacy-status-before-expected"
+    diff -u "$tmp/legacy-status-before-expected" "$tmp/legacy-status-before"
+    typed-sql migrate --dry-run sqlite legacy.db legacy-migrations >"$tmp/legacy-dry"
+    printf '%s\n' 'Dry run: 1 pending migration:' '  002_seed.sql' >"$tmp/legacy-dry-expected"
+    diff -u "$tmp/legacy-dry-expected" "$tmp/legacy-dry"
+    test -z "$(sqlite3 legacy.db "SELECT name FROM pragma_table_info('_bend_migrations') WHERE name = 'applied_at';")"
+    test "$(typed-sql migrate sqlite legacy.db legacy-migrations)" = 'Applied 1 migrations.'
+    typed-sql migrate status sqlite legacy.db legacy-migrations >"$tmp/legacy-status-after"
+    grep -Fxq '001_init.sql: applied (unknown)' "$tmp/legacy-status-after"
+    grep -Fq '002_seed.sql: applied (' "$tmp/legacy-status-after"
+    ! grep -Fq '002_seed.sql: applied (unknown)' "$tmp/legacy-status-after"
+fi
 bend "$lib/examples/catalog.bend" catalog.db 'Café � 🐈' >"$tmp/actual"
 printf '%s\n' 'Café � 🐈 by unknown' 'In print: False' >"$tmp/expected"
 diff -u "$tmp/expected" "$tmp/actual"

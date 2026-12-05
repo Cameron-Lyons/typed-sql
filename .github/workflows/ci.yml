@@ -82,9 +82,10 @@ jobs:
 
       - name: Check pure modules
         run: |
-          for mod in model lexer schema binding checker generate scripts; do
+          for mod in model lexer schema binding checker generate scripts rows decode; do
             bend "$mod.bend" --check-only
           done
+          bend tests/decode.bend --check-only
 
       - name: Test checker, schema, files, and decoder
         run: |
@@ -103,7 +104,7 @@ jobs:
       - name: Build CLI and verify generated modules
         run: |
           "$CC" -std=c11 -O3 "$RUNNER_TEMP/typed-sql.c" -lpthread -lm -o "$RUNNER_TEMP/typed-sql"
-          test "$("$RUNNER_TEMP/typed-sql" --version)" = "typed-sql 0.1.0"
+          test "$("$RUNNER_TEMP/typed-sql" --version)" = "typed-sql 0.2.0"
           "$RUNNER_TEMP/typed-sql" generate --check examples/migrations/001_books.sql examples/queries examples/queries.bend .
           "$RUNNER_TEMP/typed-sql" generate --check tests/fixtures/schema.sql tests/fixtures/queries tests/fixtures/generated.bend .
 
@@ -126,10 +127,155 @@ jobs:
           PGSSLMODE: disable
           PGCONNECT_TIMEOUT: '10'
         run: |
+          "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$RUNNER_TEMP/pg-status-before"
+          printf '%s\n' '001_books.sql: pending' '002_catalog.sql: pending' >"$RUNNER_TEMP/pg-status-before-expected"
+          diff -u "$RUNNER_TEMP/pg-status-before-expected" "$RUNNER_TEMP/pg-status-before"
+          "$RUNNER_TEMP/typed-sql" migrate --dry-run postgres examples/migrations >"$RUNNER_TEMP/pg-dry-before"
+          printf '%s\n' 'Dry run: 2 pending migrations:' '  001_books.sql' '  002_catalog.sql' >"$RUNNER_TEMP/pg-dry-before-expected"
+          diff -u "$RUNNER_TEMP/pg-dry-before-expected" "$RUNNER_TEMP/pg-dry-before"
           first=$("$RUNNER_TEMP/typed-sql" migrate postgres examples/migrations)
           test "$first" = "Applied 2 migrations."
           second=$("$RUNNER_TEMP/typed-sql" migrate postgres examples/migrations)
           test "$second" = "Applied 0 migrations."
+          test "$("$RUNNER_TEMP/typed-sql" migrate --dry-run postgres examples/migrations)" = "Dry run: 0 pending migrations."
+          "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$RUNNER_TEMP/pg-status-after"
+          grep -Fq '001_books.sql: applied (' "$RUNNER_TEMP/pg-status-after"
+          grep -Fq '002_catalog.sql: applied (' "$RUNNER_TEMP/pg-status-after"
+          ! grep -Fq 'applied (unknown)' "$RUNNER_TEMP/pg-status-after"
+
+      - name: Test PostgreSQL SCRAM-SHA-256 and TLS (verify-full)
+        run: |
+          set -eu
+          tls_dir=$(mktemp -d)
+          cleanup() {
+            docker rm -f typed-sql-pg-tls >/dev/null 2>&1 || true
+            sudo rm -f /usr/local/share/ca-certificates/typed-sql-ci.crt
+            sudo update-ca-certificates >/dev/null 2>&1 || true
+            rm -rf "$tls_dir"
+          }
+          trap cleanup EXIT
+
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+            -keyout "$tls_dir/ca.key" -out "$tls_dir/ca.crt" \
+            -subj "/CN=typed-sql-ci-ca" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,keyCertSign,cRLSign"
+          openssl req -newkey rsa:2048 -nodes \
+            -keyout "$tls_dir/server.key" -out "$tls_dir/server.csr" \
+            -subj "/CN=localhost"
+          printf '%s\n' \
+            'basicConstraints=CA:FALSE' \
+            'keyUsage=critical,digitalSignature,keyEncipherment' \
+            'extendedKeyUsage=serverAuth' \
+            'subjectAltName=DNS:localhost' > "$tls_dir/server.ext"
+          openssl x509 -req -in "$tls_dir/server.csr" \
+            -CA "$tls_dir/ca.crt" -CAkey "$tls_dir/ca.key" -CAcreateserial \
+            -out "$tls_dir/server.crt" -days 2 -extfile "$tls_dir/server.ext"
+          openssl verify -CAfile "$tls_dir/ca.crt" "$tls_dir/server.crt"
+          chmod 755 "$tls_dir"
+          chmod 644 "$tls_dir/ca.crt" "$tls_dir/server.crt" "$tls_dir/server.key"
+
+          docker run -d --name typed-sql-pg-tls \
+            -p 127.0.0.1::5432 \
+            -e POSTGRES_USER=pguser \
+            -e POSTGRES_PASSWORD=scram-secret-pw \
+            -e POSTGRES_DB=pgtls \
+            -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' \
+            -v "$tls_dir:/tls-src:ro" \
+            --entrypoint /bin/sh \
+            postgres:18 -c '
+              cp /tls-src/server.crt /tls-src/server.key /tmp/ &&
+              chown postgres:postgres /tmp/server.crt /tmp/server.key &&
+              chmod 600 /tmp/server.key &&
+              chmod 644 /tmp/server.crt &&
+              exec docker-entrypoint.sh postgres \
+                -c ssl=on \
+                -c ssl_cert_file=/tmp/server.crt \
+                -c ssl_key_file=/tmp/server.key \
+                -c password_encryption=scram-sha-256
+            '
+
+          i=0
+          until docker exec typed-sql-pg-tls pg_isready -h 127.0.0.1 -p 5432 -U pguser -d pgtls >/dev/null 2>&1; do
+            i=$((i + 1))
+            if [ "$i" -ge 30 ]; then
+              docker logs typed-sql-pg-tls >&2
+              exit 1
+            fi
+            sleep 1
+          done
+
+          pg_tls_port=$(docker port typed-sql-pg-tls 5432/tcp | head -n1 | sed 's/.*://')
+          test -n "$pg_tls_port"
+          docker exec typed-sql-pg-tls psql -U pguser -d pgtls -v ON_ERROR_STOP=1 -c "SHOW ssl;" | grep -Fq 'on'
+
+          # 1. Untrusted CA must fail under PGSSLMODE=verify-full.
+          if PGHOST=localhost PGPORT="$pg_tls_port" PGUSER=pguser PGPASSWORD=scram-secret-pw \
+             PGDATABASE=pgtls PGSSLMODE=verify-full \
+             "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$tls_dir/untrusted.out" 2>&1; then
+            echo "Expected untrusted CA failure" >&2
+            exit 1
+          fi
+
+          # 2. SSL_CERT_FILE works via OpenSSL SSL_CTX_set_default_verify_paths.
+          SSL_CERT_FILE="$tls_dir/ca.crt" PGHOST=localhost PGPORT="$pg_tls_port" PGUSER=pguser \
+            PGPASSWORD=scram-secret-pw PGDATABASE=pgtls PGSSLMODE=verify-full \
+            "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$tls_dir/ssl-cert-file.out"
+          grep -Fxq '001_books.sql: pending' "$tls_dir/ssl-cert-file.out"
+          grep -Fxq '002_catalog.sql: pending' "$tls_dir/ssl-cert-file.out"
+
+          # 3. Install test CA into the system trust store so verify-full works without SSL_CERT_FILE.
+          sudo cp "$tls_dir/ca.crt" /usr/local/share/ca-certificates/typed-sql-ci.crt
+          sudo update-ca-certificates
+
+          # 4. Wrong hostname (127.0.0.1 vs DNS:localhost SAN) must fail under verify-full.
+          if PGHOST=127.0.0.1 PGPORT="$pg_tls_port" PGUSER=pguser PGPASSWORD=scram-secret-pw \
+             PGDATABASE=pgtls PGSSLMODE=verify-full \
+             "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$tls_dir/wrong-host.out" 2>&1; then
+            echo "Expected hostname verification failure" >&2
+            exit 1
+          fi
+
+          # 5. Wrong SCRAM-SHA-256 password must fail authentication.
+          if PGHOST=localhost PGPORT="$pg_tls_port" PGUSER=pguser PGPASSWORD=wrong-password \
+             PGDATABASE=pgtls PGSSLMODE=verify-full \
+             "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$tls_dir/wrong-pw.out" 2>&1; then
+            echo "Expected SCRAM-SHA-256 authentication failure" >&2
+            exit 1
+          fi
+
+          # 6. Exercise CLI migrate status, --dry-run, and apply over TLS verify-full + SCRAM-SHA-256.
+          export PGHOST=localhost
+          export PGPORT="$pg_tls_port"
+          export PGUSER=pguser
+          export PGPASSWORD=scram-secret-pw
+          export PGDATABASE=pgtls
+          export PGSSLMODE=verify-full
+          export PGCONNECT_TIMEOUT=10
+
+          "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$tls_dir/status-before"
+          printf '%s\n' '001_books.sql: pending' '002_catalog.sql: pending' >"$tls_dir/status-before-expected"
+          diff -u "$tls_dir/status-before-expected" "$tls_dir/status-before"
+
+          "$RUNNER_TEMP/typed-sql" migrate --dry-run postgres examples/migrations >"$tls_dir/dry-before"
+          printf '%s\n' 'Dry run: 2 pending migrations:' '  001_books.sql' '  002_catalog.sql' >"$tls_dir/dry-before-expected"
+          diff -u "$tls_dir/dry-before-expected" "$tls_dir/dry-before"
+
+          first=$("$RUNNER_TEMP/typed-sql" migrate postgres examples/migrations)
+          test "$first" = "Applied 2 migrations."
+          second=$("$RUNNER_TEMP/typed-sql" migrate postgres examples/migrations)
+          test "$second" = "Applied 0 migrations."
+          test "$("$RUNNER_TEMP/typed-sql" migrate --dry-run postgres examples/migrations)" = "Dry run: 0 pending migrations."
+
+          "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$tls_dir/status-after"
+          grep -Fq '001_books.sql: applied (' "$tls_dir/status-after"
+          grep -Fq '002_catalog.sql: applied (' "$tls_dir/status-after"
+          ! grep -Fq 'applied (unknown)' "$tls_dir/status-after"
+
+          # 7. Run runtime and concurrent migration suites over TLS verify-full + SCRAM-SHA-256.
+          "$RUNNER_TEMP/runtime" "$pg_tls_port" pguser pgtls
+          "$RUNNER_TEMP/migrations" "$pg_tls_port" pguser pgtls
 
       - name: Test CLI and generated SQLite caller
         run: sh tests/cli.sh "$RUNNER_TEMP/typed-sql"
@@ -159,9 +305,10 @@ jobs:
 
       - name: Check pure modules
         run: |
-          for mod in model lexer schema binding checker generate scripts; do
+          for mod in model lexer schema binding checker generate scripts rows decode; do
             bend "$mod.bend" --check-only
           done
+          bend tests/decode.bend --check-only
 
       - name: Test pure suites and decoder
         run: |
@@ -180,7 +327,7 @@ jobs:
       - name: Build CLI and verify generated modules
         run: |
           "$CC" -std=c11 -O3 "$RUNNER_TEMP/typed-sql.c" -lpthread -lm -o "$RUNNER_TEMP/typed-sql"
-          test "$("$RUNNER_TEMP/typed-sql" --version)" = "typed-sql 0.1.0"
+          test "$("$RUNNER_TEMP/typed-sql" --version)" = "typed-sql 0.2.0"
           "$RUNNER_TEMP/typed-sql" generate --check examples/migrations/001_books.sql examples/queries examples/queries.bend .
           "$RUNNER_TEMP/typed-sql" generate --check tests/fixtures/schema.sql tests/fixtures/queries tests/fixtures/generated.bend .
 

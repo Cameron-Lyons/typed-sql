@@ -251,6 +251,22 @@ def opened(r: Result<&1, &1, String, R.Db>) -> IO(Unit):
     case Done{db}: exercise(db)
     case Fail{why}: IO.die(Unit, 1, why)
 
+def env_value(r: Result<&1, &1, U32 & String, String>, fallback: String) -> String:
+  match r:
+    case Done{s}: s
+    case Fail{_}: fallback
+
+def env(key: String, fallback: String) -> IO(String):
+  do IO<String>:
+    r : Result<&1, &1, U32 & String, String> <- IO.get_env(key)
+    return env_value(r, fallback)
+
+def pg_tls_mode(mode: String) -> IO(Bool):
+  match mode:
+    case "verify-full": IO.pure(Bool, True{})
+    case "disable": IO.pure(Bool, False{})
+    case _: IO.die(Bool, 1, "PGSSLMODE: expected verify-full or disable")
+
 def run(args: List<String>) -> IO(Unit):
   match args:
     case [_]:
@@ -259,7 +275,11 @@ def run(args: List<String>) -> IO(Unit):
         opened(r)
     case [_, port, user, db]:
       do IO<Unit>:
-        r : Result<&1, &1, String, R.Db> <- R.open_postgres_config(R.PgConfig{"127.0.0.1", Maybe.default(&2, U32, U32.read(port), 5432), False{}, user, "", db, 10000})
+        host : String <- env("PGHOST", "127.0.0.1")
+        password : String <- env("PGPASSWORD", "")
+        mode : String <- env("PGSSLMODE", "disable")
+        tls : Bool <- pg_tls_mode(mode)
+        r : Result<&1, &1, String, R.Db> <- R.open_postgres_config(R.PgConfig{host, Maybe.default(&2, U32, U32.read(port), 5432), tls, user, password, db, 10000})
         opened(r)
     case _: IO.die(Unit, 1, "usage: runtime [LOCAL_PG_PORT USER DATABASE]")
 
