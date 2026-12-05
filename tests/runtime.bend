@@ -17,13 +17,34 @@ def rows_equal(rows: R.Rows) -> Bool:
         String.eq(hi, "9223372036854775807") && String.eq(z, "z") && String.eq(empty, "")
     case _: False{}
 
-def assert_rows(ok: Bool, db: R.Db) -> IO(R.Db):
+def show_cell(c: R.Cell) -> String:
+  match c:
+    case None{}: "NULL"
+    case Some{s}: String.quote(s)
+
+def show_row_go(r: R.Row, acc: List<&2, String>) -> String:
+  match r:
+    case Nil{}: "[" ++ String.join(List.reverse(&2, String, acc), ", ") ++ "]"
+    case c <> rest: show_row_go(rest, show_cell(c) <> acc)
+
+def show_rows_go(rs: R.Rows, acc: List<&2, String>) -> String:
+  match rs:
+    case Nil{}: "[" ++ String.join(List.reverse(&2, String, acc), ", ") ++ "]"
+    case r <> rest: show_rows_go(rest, show_row_go(r, Nil{}) <> acc)
+
+def show_rows(rs: R.Rows) -> String:
+  show_rows_go(rs, Nil{})
+
+def assert_rows_msg(ok: Bool, db: R.Db, msg: String) -> IO(R.Db):
   match ok:
     case True{}: IO.pure(R.Db, db)
     case False{}:
       do IO<R.Db>:
         R.close(db)
-        IO.die(R.Db, 1, "unexpected rows")
+        IO.die(R.Db, 1, msg)
+
+def assert_rows(ok: Bool, db: R.Db) -> IO(R.Db):
+  assert_rows_msg(ok, db, "unexpected rows")
 
 def success(result: R.Outcome<R.Rows>, inspect: Bool) -> IO(R.Db):
   match result:
@@ -398,26 +419,34 @@ def typed_blob_ok(rows: R.Rows) -> Bool:
       String.eq(a, "\\x") && String.eq(b, "\\x00017f80ff")
     case _: False{}
 
-def typed_real_ok(rows: R.Rows) -> Bool:
+def typed_real_ok(is_sq: Bool, rows: R.Rows) -> Bool:
   match rows:
-    case [[Some{a}], [Some{+b}], [Some{+c}]]:
-      String.eq(a, "0.30000000000000004") &&
+    case [[Some{+a}], [Some{+b}], [Some{+c}]]:
+      # SQLite < 3.53.4 formats CAST(REAL AS TEXT) with %.15g ("0.3");
+      # SQLite >= 3.53.4 and PostgreSQL emit shortest round-trip ("0.30000000000000004").
+      fin_ok = String.eq(a, "0.30000000000000004") || (is_sq && String.eq(a, "0.3"))
+      fin_ok &&
         (String.eq(b, "Inf") || String.eq(b, "Infinity")) &&
         (String.eq(c, "-Inf") || String.eq(c, "-Infinity"))
     case _: False{}
 
 def check_blob_res(result: R.Outcome<R.Rows>) -> IO(R.Db):
   match result:
-    case R.Good{db, rows}: assert_rows(typed_blob_ok(rows), db)
+    case R.Good{db, +rows}:
+      assert_rows_msg(typed_blob_ok(rows), db, "unexpected blob rows: " ++ show_rows(rows))
     case R.Bad{db, error}:
       do IO<R.Db>:
         R.close(db)
         IO.die(R.Db, 1, error)
     case R.Disconnected{error}: IO.die(R.Db, 1, error)
 
+def check_real_pair(pair: R.Db & Bool, +rows: R.Rows) -> IO(R.Db):
+  (db, is_sq) = pair
+  assert_rows_msg(typed_real_ok(is_sq, rows), db, "unexpected real rows: " ++ show_rows(rows))
+
 def check_real_res(result: R.Outcome<R.Rows>) -> IO(R.Db):
   match result:
-    case R.Good{db, rows}: assert_rows(typed_real_ok(rows), db)
+    case R.Good{db, rows}: check_real_pair(R.is_sqlite(db), rows)
     case R.Bad{db, error}:
       do IO<R.Db>:
         R.close(db)
