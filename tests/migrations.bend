@@ -80,10 +80,11 @@ def live_schema_ddl() -> String:
     ++ "CREATE UNIQUE INDEX ddl_parent_def_code ON ddl_parent_def (code);\n"
     ++ "CREATE TABLE ddl_child_def (code TEXT REFERENCES ddl_parent_def (code));\n"
     ++ "CREATE TABLE ddl_parent_pair (a INTEGER NOT NULL, b TEXT NOT NULL);\n"
-    ++ "CREATE UNIQUE INDEX ddl_parent_pair_ab ON ddl_parent_pair (a ASC, b);\n"
+    ++ "CREATE UNIQUE INDEX ddl_parent_pair_ab ON ddl_parent_pair (a ASC, b DESC);\n"
     ++ "CREATE TABLE ddl_child_pair (a INTEGER, b TEXT, FOREIGN KEY (a, b) REFERENCES ddl_parent_pair (a, b));\n"
-    ++ "CREATE TABLE ddl_desc_only (code TEXT NOT NULL);\n"
-    ++ "CREATE UNIQUE INDEX ddl_desc_only_code ON ddl_desc_only (code DESC);\n"
+    ++ "CREATE TABLE ddl_parent_desc (code TEXT NOT NULL);\n"
+    ++ "CREATE UNIQUE INDEX ddl_parent_desc_code ON ddl_parent_desc (code DESC);\n"
+    ++ "CREATE TABLE ddl_child_desc (code TEXT REFERENCES ddl_parent_desc (code));\n"
     ++ "CREATE TABLE ddl_nodes (id INTEGER CONSTRAINT ddl_nodes_pk PRIMARY KEY, parent INTEGER CONSTRAINT ddl_nodes_parent REFERENCES ddl_nodes(id), label TEXT CONSTRAINT ddl_nodes_label UNIQUE);\n"
     ++ "CREATE TABLE ddl_pairs (a INTEGER NOT NULL, b BIGINT NOT NULL, PRIMARY KEY(a,b));\n"
     ++ "CREATE TABLE ddl_limits (lo BIGINT DEFAULT (-9223372036854775808), hi BIGINT DEFAULT +0009223372036854775807, zero INTEGER DEFAULT -0);\n"
@@ -91,14 +92,14 @@ def live_schema_ddl() -> String:
     ++ "CREATE TABLE ddl_one (id INTEGER CONSTRAINT required NOT NULL);\n"
     ++ "CREATE TABLE ddl_two (id INTEGER CONSTRAINT required NOT NULL);"
 
-def check_pg_desc_fk(db: R.Db) -> IO(R.Db):
+def check_pg_nonunique_fk(db: R.Db) -> IO(R.Db):
   match db:
     case R.SQLite{id}: IO.pure(R.Db, R.SQLite{id})
     case R.Postgres{conn}:
       act = do R.Action<U32>:
-        R.command("CREATE TABLE ddl_bad_desc_p (code TEXT NOT NULL)")
-        R.command("CREATE UNIQUE INDEX ddl_bad_desc_idx ON ddl_bad_desc_p (code DESC)")
-        R.command("CREATE TABLE ddl_bad_desc_c (code TEXT REFERENCES ddl_bad_desc_p (code))")
+        R.command("CREATE TABLE ddl_bad_nonunique_p (code TEXT NOT NULL)")
+        R.command("CREATE INDEX ddl_bad_nonunique_idx ON ddl_bad_nonunique_p (code ASC)")
+        R.command("CREATE TABLE ddl_bad_nonunique_c (code TEXT REFERENCES ddl_bad_nonunique_p (code))")
         return 0
       do IO<R.Db>:
         r : R.Outcome<U32> <- R.transaction(U32, act, R.Postgres{conn})
@@ -153,7 +154,7 @@ def exercise(db: R.Db) -> IO(Unit):
     schema_mig : S.Migration <- F.checked(S.Migration, "schema ddl", S.parse("7_schema_ddl.sql", ddl))
     applied_ddl : R.Outcome<U32> <- Mig.apply([one, two, three, fixed, views, drop, schema_mig], o)
     p : R.Db <- counts(applied_ddl, 1)
-    q : R.Db <- check_pg_desc_fk(p)
+    q : R.Db <- check_pg_nonunique_fk(p)
     R.close(q)
     IO.print("migration tests passed")
 

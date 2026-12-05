@@ -17,7 +17,6 @@ Initial release of `typed-sql` for Bend 2 (tested with Bend 2.0.40; BendHub pack
 
 ### Fixed
 - Removed GNU-only `/usr/bin/realpath -e`, `/usr/bin/test -x`, and `stat -c` dependencies for macOS/BSD portability.
-- Rejected `CREATE UNIQUE INDEX` with `DESC` columns as foreign key targets to match PostgreSQL.
 - Rejected empty migration directories before opening a database.
 - Prevented SQLite `R.close` errors from aborting the process via `IO.try`.
 - Skipped redundant `ROLLBACK` on PostgreSQL when `ReadyForQuery` already reports idle status (`'I'`) after a failed `COMMIT`.

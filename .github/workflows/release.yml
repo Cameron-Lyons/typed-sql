@@ -9,8 +9,45 @@ permissions:
   contents: read
 
 jobs:
+  codegen:
+    name: Emit portable CLI C
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      BEND_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Bend 2.0.40
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=bend-2.0.40-linux-x64.tar.gz
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/bendlang/bend/releases/download/v2.0.40/$archive"
+          echo "c9ff8d67bd903fb6ad9a26b43d8a62c01021de82a44d55ce4a3dcd4732113d6b  $archive" | sha256sum --check --strict
+          mkdir -p "$HOME/.bend"
+          tar -xzf "$archive" -C "$HOME/.bend" --strip-components=1
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+
+      # Bend 2.0.40 peaks around 9.3 GiB RAM emitting main.bend to C, exceeding
+      # standard macos-15 runners' 7 GiB RAM. Emit the portable C11 once on Linux
+      # and compile natively on each target OS.
+      - name: Emit portable C for CLI
+        run: |
+          bend main.bend -o "$RUNNER_TEMP/typed-sql.c"
+          grep -Fxq '#define BANGS 0' "$RUNNER_TEMP/typed-sql.c"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: typed-sql-c
+          path: ${{ runner.temp }}/typed-sql.c
+          retention-days: 1
+          if-no-files-found: error
+
   build:
     name: Build (${{ matrix.target }})
+    needs: codegen
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 30
     strategy:
@@ -52,9 +89,14 @@ jobs:
           tar -xzf "$BEND_ARCHIVE" -C "$HOME/.bend" --strip-components=1
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: typed-sql-c
+          path: ${{ runner.temp }}
+
       - name: Build and verify release binary
         run: |
-          bend main.bend -o "$RUNNER_TEMP/typed-sql"
+          "$CC" -std=c11 -O3 "$RUNNER_TEMP/typed-sql.c" -lpthread -lm -o "$RUNNER_TEMP/typed-sql"
           chmod 755 "$RUNNER_TEMP/typed-sql"
           actual_version=$("$RUNNER_TEMP/typed-sql" --version)
           expected_version="typed-sql ${RELEASE_TAG#v}"
@@ -92,6 +134,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: release-*
           path: dist
           merge-multiple: true
 

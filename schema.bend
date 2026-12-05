@@ -656,24 +656,15 @@ def valid_index_dir(ts: L.Tokens) -> Bool:
     case ["desc"]: True{}
     case _: False{}
 
-def ascending_index_dir(ts: L.Tokens) -> Bool:
-  match ts:
-    case Nil{}: True{}
-    case ["asc"]: True{}
-    case _: False{}
-
-type IndexColumns is Data:
-  IndexColumns{cols: L.Tokens, ascending: Bool}
-
-def index_columns(xs: L.Groups, +fields: M.Fields, +seen: L.Tokens, +ascending: Bool) -> M.Checked(IndexColumns):
+def index_columns(xs: L.Groups, +fields: M.Fields, +seen: L.Tokens) -> M.Checked(L.Tokens):
   match xs:
-    case Nil{}: Done{IndexColumns{List.reverse(&2, String, seen), ascending}}
+    case Nil{}: Done{List.reverse(&2, String, seen)}
     case (+name <> +rest) <> tail:
-      do M.Checked<IndexColumns>:
+      do M.Checked<L.Tokens>:
         require(valid_index_dir(rest), "expected column [ASC | DESC] in index")
         require(Bool.not(contains(seen, name)), "duplicate index column: " ++ name)
         field : M.Field <- lookup(fields, name)
-        index_columns(tail, fields, name <> seen, ascending && ascending_index_dir(rest))
+        index_columns(tail, fields, name <> seen)
     case _: Fail{"expected a nonempty list of index columns"}
 
 def add_unique_key(tables: M.Schema, +target: String, +cols: L.Tokens) -> M.Schema:
@@ -688,11 +679,6 @@ def index_tables(unique: Bool, tables: M.Schema, target: String, cols: L.Tokens)
     case True{}: add_unique_key(tables, target, cols)
     case False{}: tables
 
-# PostgreSQL rejects foreign keys referencing a UNIQUE index with DESC columns.
-def finish_index(unique: Bool, tables: M.Schema, target: String, refs: RefGroups, names: Set, parsed: IndexColumns) -> Catalog:
-  IndexColumns{cols, ascending} = parsed
-  Catalog{index_tables(unique && ascending, tables, target, cols), refs, names}
-
 def create_index(ts: L.Tokens, unique: Bool, catalog: Catalog) -> M.Checked(Catalog):
   match ts:
     case name <> "on" <> +target <> "(" <> rest:
@@ -702,8 +688,8 @@ def create_index(ts: L.Tokens, unique: Bool, catalog: Catalog) -> M.Checked(Cata
         +fields : M.Fields <- find_table(tables, target)
         body : L.Tokens <- parenthesized(List.reverse(&2, String, rest))
         groups : L.Groups <- L.balanced_chunks(body, ",")
-        parsed : IndexColumns <- index_columns(groups, fields, Nil{}, True{})
-        return finish_index(unique, tables, target, refs, next_names, parsed)
+        cols : L.Tokens <- index_columns(groups, fields, Nil{})
+        return Catalog{index_tables(unique, tables, target, cols), refs, next_names}
     case _: Fail{"expected CREATE [UNIQUE] INDEX name ON table (columns)"}
 
 def optional_exists(ts: L.Tokens) -> M.Checked(L.Tokens):
