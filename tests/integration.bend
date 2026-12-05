@@ -3,6 +3,7 @@
 import Base
 import bend-kit-int@0.2.0.0/int.bend as Int
 import ../decode.bend as D
+import ../rows.bend as RowData
 import ../files.bend as F
 import ../migrations.bend as Mig
 import ../runtime.bend as R
@@ -228,11 +229,200 @@ def mutations(+values: List<&2, D.I64>) -> R.Action(Unit):
     gone : List<&2, Q.Row_remove_outside> <- db => Q.q_remove_outside(db, number(values, 0n), number(values, 7n))
     ensure(removed(gone), "DELETE NOT BETWEEN RETURNING")
 
+def unwrap_real(r: D.Checked(D.F64)) -> D.F64:
+  match r:
+    case Done{x}: x
+    case Fail{_}: D.real_from_u32(0)
+
+def real_str_eq(v: D.F64, want: String) -> Bool:
+  String.eq(D.write_real(v), want)
+
+def blob_hex_eq(v: D.Blob, want: String) -> Bool:
+  String.eq(D.write_blob(v), want)
+
+def metric_row_1_ok(rows: List<&2, Q.Row_upsert_metric>) -> Bool:
+  match rows:
+    case [Q.Row_upsert_metric{id, Some{iid}, score, Some{payload}, RowData.Date{d}, RowData.Timestamp{ts}, Some{RowData.Timestamptz{+tz}}, RowData.Decimal{+amt}, RowData.Json{meta}}]:
+      equal_int(id, 1) && equal_int(iid, 2) && real_str_eq(score, "1.5") &&
+        blob_hex_eq(payload, "\\x0001ff") && String.eq(d, "2026-05-10") &&
+        String.eq(ts, "2026-05-10 14:30:05") &&
+        (String.contains(tz, "2026-05-10") || String.contains(tz, "2026-05-11")) &&
+        (String.eq(amt, "12.34") || String.eq(amt, "12.3400")) && String.eq(meta, "{\"v\":1}")
+    case _: False{}
+
+def metric_row_1_updated_ok(rows: List<&2, Q.Row_upsert_metric>) -> Bool:
+  match rows:
+    case [Q.Row_upsert_metric{id, Some{iid}, score, Some{payload}, RowData.Date{d}, _, _, RowData.Decimal{+amt}, RowData.Json{meta}}]:
+      equal_int(id, 1) && equal_int(iid, 2) && real_str_eq(score, "3.5") &&
+        blob_hex_eq(payload, "\\x0001ff") && String.eq(d, "2026-05-10") &&
+        (String.eq(amt, "99.5") || String.eq(amt, "99.5000")) && String.eq(meta, "{\"v\":2}")
+    case _: False{}
+
+def metric_row_2_ok(rows: List<&2, Q.Row_upsert_metric>) -> Bool:
+  match rows:
+    case [Q.Row_upsert_metric{id, Some{iid}, score, Some{payload}, RowData.Date{d}, _, None{}, RowData.Decimal{+amt}, RowData.Json{meta}}]:
+      equal_int(id, 2) && equal_int(iid, 10) && real_str_eq(score, "0.5") &&
+        blob_hex_eq(payload, "\\x") && String.eq(d, "2026-05-11") &&
+        (String.eq(amt, "1.25") || String.eq(amt, "1.2500")) && String.eq(meta, "[]")
+    case _: False{}
+
+def join_r1(r: Q.Row_join_items_metrics) -> Bool:
+  match r:
+    case Q.Row_join_items_metrics{id1, t1, c1, Some{s1}, Some{RowData.Date{d1}}, Some{RowData.Json{m1}}}:
+      equal_int(id1, 2) && String.eq(t1, "Alpha2") && String.eq(c1, "general") &&
+        real_str_eq(s1, "3.5") && String.eq(d1, "2026-05-10") && String.eq(m1, "{\"v\":2}")
+    case _: False{}
+
+def join_r2(r: Q.Row_join_items_metrics) -> Bool:
+  match r:
+    case Q.Row_join_items_metrics{id2, t2, c2, None{}, None{}, None{}}:
+      equal_int(id2, 3) && String.eq(t2, "untitled") && String.eq(c2, "general")
+    case _: False{}
+
+def join_r3(r: Q.Row_join_items_metrics) -> Bool:
+  match r:
+    case Q.Row_join_items_metrics{id3, t3, c3, Some{s3}, Some{RowData.Date{d3}}, Some{RowData.Json{m3}}}:
+      equal_int(id3, 10) && String.eq(t3, "Alpha10") && String.eq(c3, "general") &&
+        real_str_eq(s3, "0.5") && String.eq(d3, "2026-05-11") && String.eq(m3, "[]")
+    case _: False{}
+
+def join_r4(r: Q.Row_join_items_metrics) -> Bool:
+  match r:
+    case Q.Row_join_items_metrics{id4, t4, c4, None{}, None{}, None{}}:
+      equal_int(id4, 2147483648) && String.eq(t4, "AlphaWide") && String.eq(c4, "general")
+    case _: False{}
+
+def join_ok(rows: List<&2, Q.Row_join_items_metrics>) -> Bool:
+  match rows:
+    case [r1, r2, r3, r4]: join_r1(r1) && join_r2(r2) && join_r3(r3) && join_r4(r4)
+    case _: False{}
+
+def opt_int_eq(m: Maybe<&2, D.I64>, expected: U32) -> Bool:
+  match m:
+    case Some{v}: equal_int(v, expected)
+    case None{}: False{}
+
+def opt_real_eq(m: Maybe<&2, D.F64>, want: String) -> Bool:
+  match m:
+    case Some{v}: real_str_eq(v, want)
+    case None{}: False{}
+
+def group_counts_ok(cat: D.I64, cnt: D.I64, dcnt: D.I64) -> Bool:
+  equal_int(cat, 1) && equal_int(cnt, 4) && equal_int(dcnt, 3)
+
+def group_bounds_ok(tot: Maybe<&2, D.I64>, avg: Maybe<&2, D.F64>, lo: Maybe<&2, D.I64>, hi: Maybe<&2, D.I64>) -> Bool:
+  opt_int_eq(tot, 14) && opt_real_eq(avg, "3.5") && opt_int_eq(lo, 0) && opt_int_eq(hi, 10)
+
+def group_row_ok(r: Q.Row_group_item_stats) -> Bool:
+  match r:
+    case Q.Row_group_item_stats{cat, cnt, dcnt, tot, avg, lo, hi}:
+      group_counts_ok(cat, cnt, dcnt) && group_bounds_ok(tot, avg, lo, hi)
+
+def group_ok(rows: List<&2, Q.Row_group_item_stats>) -> Bool:
+  match rows:
+    case [r]: group_row_ok(r)
+    case _: False{}
+
+def union_ok(rows: List<&2, Q.Row_union_labels>) -> Bool:
+  match rows:
+    case [
+      Q.Row_union_labels{a, na},
+      Q.Row_union_labels{b, nb},
+      Q.Row_union_labels{c, nc}
+    ]:
+      equal_int(a, 2147483648) && String.eq(na, "AlphaWide") &&
+        equal_int(b, 10) && String.eq(nb, "Alpha10") &&
+        equal_int(c, 3) && String.eq(nc, "untitled")
+    case _: False{}
+
+def cte_ok(rows: List<&2, Q.Row_cte_top_metrics>) -> Bool:
+  match rows:
+    case [Q.Row_cte_top_metrics{mid, title, score}]:
+      equal_int(mid, 1) && String.eq(title, "Alpha2") && real_str_eq(score, "3.5")
+    case _: False{}
+
+def subq_in_ok(rows: List<&2, Q.Row_subquery_items>) -> Bool:
+  match rows:
+    case [
+      Q.Row_subquery_items{a, ta, Some{ca}},
+      Q.Row_subquery_items{b, tb, Some{cb}}
+    ]:
+      equal_int(a, 2) && String.eq(ta, "Alpha2") && equal_int(ca, 1) &&
+        equal_int(b, 10) && String.eq(tb, "Alpha10") && equal_int(cb, 1)
+    case _: False{}
+
+def subq_not_in_ok(rows: List<&2, Q.Row_subquery_without_metrics>) -> Bool:
+  match rows:
+    case [
+      Q.Row_subquery_without_metrics{a, ta},
+      Q.Row_subquery_without_metrics{b, tb}
+    ]:
+      equal_int(a, 3) && String.eq(ta, "untitled") &&
+        equal_int(b, 2147483648) && String.eq(tb, "AlphaWide")
+    case _: False{}
+
+def call_upsert_1(+values: List<&2, D.I64>, db: R.Db) -> IO(R.Outcome<List<&2, Q.Row_upsert_metric>>):
+  Q.q_upsert_metric(db, number(values, 1n), Some{number(values, 2n)},
+    unwrap_real(D.read_real("1.5")), Some{RowData.Blob{[0, 1, 255]}},
+    RowData.Date{"2026-05-10"}, RowData.Timestamp{"2026-05-10 14:30:05"},
+    Some{RowData.Timestamptz{"2026-05-10T14:30:05Z"}},
+    RowData.Decimal{"12.34"}, RowData.Json{"{\"v\":1}"})
+
+def call_upsert_1_again(+values: List<&2, D.I64>, db: R.Db) -> IO(R.Outcome<List<&2, Q.Row_upsert_metric>>):
+  Q.q_upsert_metric(db, number(values, 1n), Some{number(values, 2n)},
+    unwrap_real(D.read_real("2.0")), None{},
+    RowData.Date{"2026-05-10"}, RowData.Timestamp{"2026-05-10 14:30:05"},
+    None{}, RowData.Decimal{"99.5"}, RowData.Json{"{\"v\":2}"})
+
+def call_upsert_2(+values: List<&2, D.I64>, db: R.Db) -> IO(R.Outcome<List<&2, Q.Row_upsert_metric>>):
+  Q.q_upsert_metric(db, number(values, 2n), Some{number(values, 6n)},
+    unwrap_real(D.read_real("0.5")), Some{RowData.Blob{Nil{}}},
+    RowData.Date{"2026-05-11"}, RowData.Timestamp{"2026-05-11 08:00:00"},
+    None{}, RowData.Decimal{"1.25"}, RowData.Json{"[]"})
+
+def wave1_writes(+values: List<&2, D.I64>) -> R.Action(Unit):
+  do R.Action<Unit>:
+    ignored : List<&2, Q.Row_insert_category_ignore> <- db => Q.q_insert_category_ignore(db, number(values, 1n), "duplicate")
+    ensure(List.is_empty(&2, Q.Row_insert_category_ignore, ignored), "ON CONFLICT DO NOTHING must skip existing row")
+    m1 : List<&2, Q.Row_upsert_metric> <- db => call_upsert_1(values, db)
+    ensure(metric_row_1_ok(m1), "all new column types INSERT RETURNING")
+    m1u : List<&2, Q.Row_upsert_metric> <- db => call_upsert_1_again(values, db)
+    ensure(metric_row_1_updated_ok(m1u), "ON CONFLICT DO UPDATE with excluded.*, COALESCE, and arithmetic")
+    m2 : List<&2, Q.Row_upsert_metric> <- db => call_upsert_2(values, db)
+    ensure(metric_row_2_ok(m2), "empty BLOB and NULL TIMESTAMPTZ roundtrip")
+
+def wave1_reads_a(+values: List<&2, D.I64>) -> R.Action(Unit):
+  do R.Action<Unit>:
+    joined : List<&2, Q.Row_join_items_metrics> <- Q.q_join_items_metrics
+    ensure(join_ok(joined), "chained INNER + LEFT JOIN with automatic NULL promotion")
+    grouped : List<&2, Q.Row_group_item_stats> <- db => Q.q_group_item_stats(db, number(values, 3n))
+    ensure(group_ok(grouped), "GROUP BY, HAVING, COUNT/COUNT DISTINCT/SUM/AVG/MIN/MAX")
+    grouped_none : List<&2, Q.Row_group_item_stats> <- db => Q.q_group_item_stats(db, number(values, 4n))
+    ensure(List.is_empty(&2, Q.Row_group_item_stats, grouped_none), "HAVING must filter out non-matching groups")
+
+def wave1_reads_b(+values: List<&2, D.I64>) -> R.Action(Unit):
+  do R.Action<Unit>:
+    unioned : List<&2, Q.Row_union_labels> <- db => Q.q_union_labels(db, number(values, 3n))
+    ensure(union_ok(unioned), "UNION ALL with outer numeric ORDER BY and LIMIT")
+    ctes : List<&2, Q.Row_cte_top_metrics> <- db => Q.q_cte_top_metrics(db, unwrap_real(D.read_real("1.0")))
+    ensure(cte_ok(ctes), "WITH CTE with column aliases and INNER JOIN")
+    subq_in : List<&2, Q.Row_subquery_items> <- Q.q_subquery_items
+    ensure(subq_in_ok(subq_in), "IN, correlated EXISTS, and correlated scalar subquery projection")
+    subq_out : List<&2, Q.Row_subquery_without_metrics> <- Q.q_subquery_without_metrics
+    ensure(subq_not_in_ok(subq_out), "NOT IN, correlated NOT EXISTS, and scalar subquery in WHERE")
+
+def wave1_features(+values: List<&2, D.I64>) -> R.Action(Unit):
+  do R.Action<Unit>:
+    wave1_writes(values)
+    wave1_reads_a(values)
+    wave1_reads_b(values)
+
 def queries(+values: List<&2, D.I64>) -> R.Action(Unit):
   do R.Action<Unit>:
     seed(values)
     ordering(values)
     filtering(values)
+    wave1_features(values)
     mutations(values)
 
 def finished(result: R.Outcome<Unit>) -> IO(Unit):

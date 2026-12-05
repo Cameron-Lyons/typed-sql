@@ -265,3 +265,127 @@ def balanced_go(ts: Tokens, +sep: String, depth: Nat, state: Tokens & Groups) ->
 
 def balanced_chunks(ts: Tokens, sep: String) -> M.Checked(Groups):
   balanced_go(ts, sep, 0n, (Nil{}, Nil{}))
+
+# Depth-0 single split, checking balanced parentheses up to the split point.
+def split_top_go(ts: Tokens, +sep: String, depth: Nat, acc: Tokens, found: Bool) -> M.Checked(Split):
+  match ts depth found:
+    case rest _ True{}: Done{Split{List.reverse(&2, String, acc), rest, True{}}}
+    case Nil{} 0n False{}: Done{Split{List.reverse(&2, String, acc), Nil{}, False{}}}
+    case Nil{} _ False{}: Fail{"unclosed parenthesis"}
+    case "(" <> t n False{}: split_top_go(t, sep, 1n+n, "(" <> acc, False{})
+    case ")" <> _ 0n False{}: Fail{"unexpected closing parenthesis"}
+    case ")" <> t 1n+n False{}: split_top_go(t, sep, n, ")" <> acc, False{})
+    case +h <> t 0n False{}:
+      +hit = String.eq(h, sep)
+      split_top_go(t, sep, 0n, keep_before(hit, h, acc), hit)
+    case h <> t 1n+n False{}: split_top_go(t, sep, 1n+n, h <> acc, False{})
+
+def split_at_top(ts: Tokens, sep: String) -> M.Checked(Split):
+  split_top_go(ts, sep, 0n, Nil{}, False{})
+
+# Consume tokens right after an opening "(" until its matching ")".
+def take_paren_go(ts: Tokens, depth: Nat, acc: Tokens) -> M.Checked(Split):
+  match ts depth:
+    case Nil{} _: Fail{"unclosed parenthesis"}
+    case "(" <> t n: take_paren_go(t, 1n+n, "(" <> acc)
+    case ")" <> t 0n: Done{Split{List.reverse(&2, String, acc), t, True{}}}
+    case ")" <> t 1n+n: take_paren_go(t, n, ")" <> acc)
+    case h <> t n: take_paren_go(t, n, h <> acc)
+
+def take_paren(ts: Tokens) -> M.Checked(Split):
+  take_paren_go(ts, 0n, Nil{})
+
+type TopSplit is Data:
+  TopSplit{before: Tokens, hit: String, after: Tokens, found: Bool}
+
+def split_any_go(ts: Tokens, +seps: Tokens, depth: Nat, acc: Tokens, found: Maybe<&2, String>) -> M.Checked(TopSplit):
+  match ts depth found:
+    case rest _ Some{kw}: Done{TopSplit{List.reverse(&2, String, acc), kw, rest, True{}}}
+    case Nil{} 0n None{}: Done{TopSplit{List.reverse(&2, String, acc), "", Nil{}, False{}}}
+    case Nil{} _ None{}: Fail{"unclosed parenthesis"}
+    case "(" <> t n None{}: split_any_go(t, seps, 1n+n, "(" <> acc, None{})
+    case ")" <> _ 0n None{}: Fail{"unexpected closing parenthesis"}
+    case ")" <> t 1n+n None{}: split_any_go(t, seps, n, ")" <> acc, None{})
+    case +h <> t 0n None{}:
+      +hit = List.contains(~String, ~String.eq, seps, h)
+      split_any_go(t, seps, 0n, keep_before(hit, h, acc), Bool.pick(Maybe<&2, String>, hit, Some{h}, None{}))
+    case h <> t 1n+n None{}: split_any_go(t, seps, 1n+n, h <> acc, None{})
+
+def split_at_top_any(ts: Tokens, seps: Tokens) -> M.Checked(TopSplit):
+  split_any_go(ts, seps, 0n, Nil{}, None{})
+
+# ---- Unquoting SQL string literals and recognizing typed numeric/hex literals ----
+
+def unquote_go(s: String, acc: String) -> Maybe<&2, String>:
+  match s:
+    case SNil{}: None{}
+    case SCon{Chr{39}, SNil{}}: Some{String.reverse(acc)}
+    case SCon{Chr{39}, SCon{Chr{39}, rest}}: unquote_go(rest, SCon{Chr{39}, acc})
+    case SCon{Chr{39}, _}: None{}
+    case SCon{c, rest}: unquote_go(rest, SCon{c, acc})
+
+def unquote_string(raw: String) -> Maybe<&2, String>:
+  match raw:
+    case SCon{Chr{39}, rest}: unquote_go(rest, "")
+    case _: None{}
+
+def hex_char(+code: U32) -> Bool:
+  (U32.is_ge(code, 48) && U32.is_le(code, 57))
+    || (U32.is_ge(code, 97) && U32.is_le(code, 102))
+    || (U32.is_ge(code, 65) && U32.is_le(code, 70))
+
+def all_hex_even(s: String) -> Bool:
+  match s:
+    case SNil{}: True{}
+    case SCon{Chr{a}, SCon{Chr{b}, rest}}: hex_char(a) && hex_char(b) && all_hex_even(rest)
+    case SCon{_, SNil{}}: False{}
+
+def hex_literal_body(raw: Maybe<&2, String>) -> Maybe<&2, String>:
+  match raw:
+    case Some{+s}: Bool.pick(Maybe<&2, String>, all_hex_even(s), Some{s}, None{})
+    case None{}: None{}
+
+def hex_blob_literal(ts: Tokens) -> Maybe<&2, String>:
+  match ts:
+    case [tag, raw]:
+      Bool.pick(Maybe<&2, String>, String.eq(tag, "x"), hex_literal_body(unquote_string(raw)), None{})
+    case _: None{}
+
+# Reassemble numeric literal token sequences like ["3", ".", "14"], ["1e", "-", "5"],
+# ["3", ".", "14e", "+", "2"], [".", "5"], etc.
+def is_exp_sign(+s: String) -> Bool:
+  String.eq(s, "+") || String.eq(s, "-")
+
+def ends_with_e(s: String) -> Bool:
+  String.ends_with(s, "e")
+
+def numeric_unsigned(ts: Tokens) -> Maybe<&2, String>:
+  match ts:
+    case [a]: Some{a}
+    case [+a, +b]:
+      Bool.pick(Maybe<&2, String>, String.eq(a, "."), Some{"." ++ b},
+        Bool.pick(Maybe<&2, String>, String.eq(b, "."), Some{a ++ "."}, None{}))
+    case [+a, +b, +c]:
+      Bool.pick(Maybe<&2, String>, String.eq(b, "."), Some{a ++ "." ++ c},
+        Bool.pick(Maybe<&2, String>, ends_with_e(a) && is_exp_sign(b) && digits(c),
+          Some{a ++ b ++ c}, None{}))
+    case [+a, +b, +c, +d]:
+      Bool.pick(Maybe<&2, String>, String.eq(a, ".") && ends_with_e(b) && is_exp_sign(c) && digits(d),
+        Some{"." ++ b ++ c ++ d}, None{})
+    case [+a, +b, +c, +d, +e]:
+      Bool.pick(Maybe<&2, String>, String.eq(b, ".") && ends_with_e(c) && is_exp_sign(d) && digits(e),
+        Some{a ++ "." ++ c ++ d ++ e}, None{})
+    case _: None{}
+
+def prepend_sign(sign: String, r: Maybe<&2, String>) -> Maybe<&2, String>:
+  match r:
+    case Some{s}: Some{sign ++ s}
+    case None{}: None{}
+
+def numeric_text(ts: Tokens) -> Maybe<&2, String>:
+  match ts:
+    case Nil{}: None{}
+    case +h <> +rest:
+      Bool.pick(Maybe<&2, String>, String.eq(h, "+"), prepend_sign("+", numeric_unsigned(rest)),
+        Bool.pick(Maybe<&2, String>, String.eq(h, "-"), prepend_sign("-", numeric_unsigned(rest)),
+          numeric_unsigned(h <> rest)))

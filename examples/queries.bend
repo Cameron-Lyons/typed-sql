@@ -5,10 +5,10 @@ import ../decode.bend as D
 
 def q_add_book(db: R.Db, p_id: D.I64, p_title: String, p_author: Maybe<&2, String>, p_in_print: Bool) -> IO(R.Outcome<Unit>):
   do IO<R.Outcome<Unit>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "insert into books ( id , title , author , in_print ) values ( ?1 , ?2 , ?3 , ?4 )",
       "insert into books ( id , title , author , in_print ) values ( $1::bigint , $2 , $3 , $4 )",
-      [Some{D.write_int(p_id)}, Some{D.write_text(p_title)}, Maybe.map(&2, String, String, D.write_text, p_author), Some{D.write_bool(p_in_print)}], 0)
+      [D.param_int(p_id), D.param_text(p_title), D.param_text_opt(p_author), D.param_bool(p_in_print)], [])
     return R.decode_command("add_book", result)
 
 type Row_find_book is Data:
@@ -26,8 +26,8 @@ def decode_find_book(row: R.Row) -> D.Checked(Row_find_book):
 
 def q_find_book(db: R.Db, p_title: String) -> IO(R.Outcome<List<&2, Row_find_book>>):
   do IO<R.Outcome<List<&2, Row_find_book>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "select title AS \"title\", author AS \"author\", CASE typeof(in_print) WHEN 'integer' THEN CAST(in_print AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"in_print\" from books where title = ?1",
       "select \"title\" AS \"title\", \"author\" AS \"author\", \"in_print\" AS \"in_print\" from books where title = $1",
-      [Some{D.write_text(p_title)}], 3)
+      [D.param_text(p_title)], [R.col_text, R.col_text, R.col_bool])
     return R.decode_select(~Row_find_book, ~decode_find_book, "find_book", result)

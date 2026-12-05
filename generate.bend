@@ -6,12 +6,26 @@ def bend_type(kind: M.SqlType) -> String:
     case M.SqlInt{}: "D.I64"
     case M.SqlText{}: "String"
     case M.SqlBool{}: "Bool"
+    case M.SqlReal{}: "D.F64"
+    case M.SqlBlob{}: "D.Blob"
+    case M.SqlDate{}: "D.Date"
+    case M.SqlTimestamp{}: "D.Timestamp"
+    case M.SqlTimestamptz{}: "D.Timestamptz"
+    case M.SqlDecimal{}: "D.Decimal"
+    case M.SqlJson{}: "D.Json"
 
 def codec(kind: M.SqlType) -> String:
   match kind:
     case M.SqlInt{}: "int"
     case M.SqlText{}: "text"
     case M.SqlBool{}: "bool"
+    case M.SqlReal{}: "real"
+    case M.SqlBlob{}: "blob"
+    case M.SqlDate{}: "date"
+    case M.SqlTimestamp{}: "timestamp"
+    case M.SqlTimestamptz{}: "timestamptz"
+    case M.SqlDecimal{}: "decimal"
+    case M.SqlJson{}: "json"
 
 def push_char_quoted(plain: Bool, is_quote: Bool, c: Char, acc: String) -> String:
   match plain:
@@ -33,19 +47,9 @@ def push_quoted(s: String, acc: String) -> String:
   push_quoted_go(s, SCon{'"', acc})
 
 def push_field_type(kind: M.SqlType, nullable: Bool, acc: String) -> String:
-  match kind:
-    case M.SqlInt{}:
-      match nullable:
-        case False{}: M.push("D.I64", acc)
-        case True{}: M.push("Maybe<&2, D.I64>", acc)
-    case M.SqlText{}:
-      match nullable:
-        case False{}: M.push("String", acc)
-        case True{}: M.push("Maybe<&2, String>", acc)
-    case M.SqlBool{}:
-      match nullable:
-        case False{}: M.push("Bool", acc)
-        case True{}: M.push("Maybe<&2, Bool>", acc)
+  match nullable:
+    case False{}: M.push(bend_type(kind), acc)
+    case True{}: SCon{'>', M.push(bend_type(kind), M.push("Maybe<&2, ", acc))}
 
 def push_sep(sep: Bool, delim: String, acc: String) -> String:
   match sep:
@@ -74,19 +78,9 @@ def push_field_names(fields: M.Fields, +prefix: String, +delim: String, acc: Str
       push_field_names(rest, prefix, delim, M.push(name, M.push(prefix, a0)), True{})
 
 def push_binding(name: String, kind: M.SqlType, nullable: Bool, acc: String) -> String:
-  match kind:
-    case M.SqlInt{}:
-      match nullable:
-        case False{}: SCon{'}', SCon{')', M.push(name, M.push("Some{D.write_int(p_", acc))}}
-        case True{}: SCon{')', M.push(name, M.push("Maybe.map(&2, D.I64, String, D.write_int, p_", acc))}
-    case M.SqlText{}:
-      match nullable:
-        case False{}: SCon{'}', SCon{')', M.push(name, M.push("Some{D.write_text(p_", acc))}}
-        case True{}: SCon{')', M.push(name, M.push("Maybe.map(&2, String, String, D.write_text, p_", acc))}
-    case M.SqlBool{}:
-      match nullable:
-        case False{}: SCon{'}', SCon{')', M.push(name, M.push("Some{D.write_bool(p_", acc))}}
-        case True{}: SCon{')', M.push(name, M.push("Maybe.map(&2, Bool, String, D.write_bool, p_", acc))}
+  match nullable:
+    case False{}: SCon{')', M.push(name, M.push("(p_", M.push(codec(kind), M.push("D.param_", acc))))}
+    case True{}: SCon{')', M.push(name, M.push("_opt(p_", M.push(codec(kind), M.push("D.param_", acc))))}
 
 def push_bindings_rest(fields: M.Fields, acc: String) -> String:
   match fields:
@@ -99,6 +93,21 @@ def push_bindings(fields: M.Fields, acc: String) -> String:
     case Nil{}: acc
     case M.Field{name, kind, nullable} <> rest:
       push_bindings_rest(rest, push_binding(name, kind, nullable, acc))
+
+def push_col_type(kind: M.SqlType, acc: String) -> String:
+  M.push(codec(kind), M.push("R.col_", acc))
+
+def push_col_types_rest(fields: M.Fields, acc: String) -> String:
+  match fields:
+    case Nil{}: acc
+    case M.Field{_, kind, _} <> rest:
+      push_col_types_rest(rest, push_col_type(kind, SCon{' ', SCon{',', acc}}))
+
+def push_col_types(fields: M.Fields, acc: String) -> String:
+  match fields:
+    case Nil{}: acc
+    case M.Field{_, kind, _} <> rest:
+      push_col_types_rest(rest, push_col_type(kind, acc))
 
 def push_decode_lines(fields: M.Fields, acc: String) -> String:
   match fields:
@@ -136,17 +145,17 @@ def push_guards(bounds: List<&2, String>, acc: String, sep: Bool) -> String:
       a1 = M.push(")", M.push(name, M.push("D.nonnegative(p_", a0)))
       push_guards(rest, a1, True{})
 
-def push_function_body(sqlite: String, pg: String, params: M.Fields, width: U32,
+def push_function_body(sqlite: String, pg: String, params: M.Fields, columns: M.Fields,
   +return_type: String, finish: String, +indent: String, acc: String) -> String:
   a1 = M.push(">>:\n", M.push(return_type, M.push("do IO<R.Outcome<", acc)))
-  a2 = M.push("  result : R.Outcome<R.Rows> <- R.run(db,\n", M.push(indent, a1))
+  a2 = M.push("  result : R.Outcome<R.Rows> <- R.run_typed(db,\n", M.push(indent, a1))
   a3 = M.push("    ", M.push(indent, a2))
   a4 = M.push(",\n", push_quoted(sqlite, a3))
   a5 = M.push("    ", M.push(indent, a4))
   a6 = M.push(",\n", push_quoted(pg, a5))
   a7 = M.push("    [", M.push(indent, a6))
-  a8 = M.push("], ", push_bindings(params, a7))
-  a9 = M.push(")\n", M.push(U32.show(width), a8))
+  a8 = M.push("], [", push_bindings(params, a7))
+  a9 = M.push("])\n", push_col_types(columns, a8))
   a10 = M.push("  return ", M.push(indent, a9))
   M.push("\n", M.push(finish, a10))
 
@@ -155,35 +164,30 @@ def push_function_header(name: String, params: M.Fields, param_prefix: String, r
   a2 = push_declarations_rest(params, param_prefix, a1)
   M.push(">):\n  ", M.push(return_type, M.push(") -> IO(R.Outcome<", a2)))
 
-def push_function(+name: String, sqlite: String, pg: String, +params: M.Fields, width: U32,
+def push_function(+name: String, sqlite: String, pg: String, +params: M.Fields, columns: M.Fields,
   +return_type: String, finish: String, bounds: List<&2, String>, acc: String) -> String:
   match bounds:
     case Nil{}:
       a4 = push_function_header(name, params, ", p_", return_type, acc)
-      push_function_body(sqlite, pg, params, width, return_type, finish, "  ", a4)
+      push_function_body(sqlite, pg, params, columns, return_type, finish, "  ", a4)
     case h <> t:
       a4 = push_function_header(name, params, ", +p_", return_type, acc)
       a5 = M.push(",\n    Done{Unit{}}, Fail{", push_guards(h <> t, M.push("valid = Bool.pick(Result<&2, &2, String, Unit>, ", a4), False{}))
       a6 = M.push("})\n  act = do R.Action<", push_quoted(name ++ ": LIMIT and OFFSET must be nonnegative", a5))
       a7 = M.push(">:\n    R.Action.checked(Unit, valid)\n    db => ", M.push(return_type, a6))
-      a8 = push_function_body(sqlite, pg, params, width, return_type, finish, "    ", a7)
+      a8 = push_function_body(sqlite, pg, params, columns, return_type, finish, "    ", a7)
       M.push("  act(db)\n", a8)
-
-def count_fields(fs: M.Fields, acc: U32) -> U32:
-  match fs:
-    case Nil{}: acc
-    case _ <> t: count_fields(t, (acc + 1 : U32))
 
 def push_query(name: String, sqlite: String, pg: String, params: M.Fields, columns: M.Fields, bounds: List<&2, String>, acc: String) -> String:
   match columns:
     case Nil{}:
       +n = name
-      push_function(n, sqlite, pg, params, 0, "Unit", "R.decode_command(" ++ String.quote(n) ++ ", result)", bounds, acc)
+      push_function(n, sqlite, pg, params, Nil{}, "Unit", "R.decode_command(" ++ String.quote(n) ++ ", result)", bounds, acc)
     case Con{first, rest}:
       +n = name
       +cols : M.Fields = first <> rest
       a1 = push_row_decoder(n, cols, acc)
-      push_function(n, sqlite, pg, params, count_fields(cols, 0),
+      push_function(n, sqlite, pg, params, cols,
         "List<&2, Row_" ++ n ++ ">", "R.decode_select(~Row_" ++ n ++ ", ~decode_" ++ n ++ ", " ++ String.quote(n) ++ ", result)", bounds, a1)
 
 def push_queries(items: List<&2, M.Query>, acc: String) -> String:

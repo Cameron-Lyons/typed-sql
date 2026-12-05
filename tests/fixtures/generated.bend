@@ -22,10 +22,10 @@ def decode_add_batch(row: R.Row) -> D.Checked(Row_add_batch):
 
 def q_add_batch(db: R.Db, p_first_id: D.I64, p_small: D.I64, p_first_title: String, p_note: Maybe<&2, String>, p_second_id: D.I64, p_second_title: String, p_third_id: D.I64, p_third_title: String) -> IO(R.Outcome<List<&2, Row_add_batch>>):
   do IO<R.Outcome<List<&2, Row_add_batch>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "insert into integration_items ( id , small_id , title , note ) values ( ?1 , ?2 , ?3 , ?4 ) , ( ?5 , ?2 , ?6 , ?4 ) , ( ?7 , ?2 , ?8 , ?4 ) returning CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", CASE typeof(small_id) WHEN 'integer' THEN CAST(small_id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"small_id\", CASE typeof(category_id) WHEN 'integer' THEN CAST(category_id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"category_id\", title AS \"title\", note AS \"note\", CASE typeof(enabled) WHEN 'integer' THEN CAST(enabled AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"enabled\", CASE typeof(stock) WHEN 'integer' THEN CAST(stock AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"stock\"",
       "insert into integration_items ( id , small_id , title , note ) values ( $1::bigint , $2::bigint , $3 , $4 ) , ( $5::bigint , $2::bigint , $6 , $4 ) , ( $7::bigint , $2::bigint , $8 , $4 ) returning \"id\" AS \"id\", \"small_id\" AS \"small_id\", \"category_id\" AS \"category_id\", \"title\" AS \"title\", \"note\" AS \"note\", \"enabled\" AS \"enabled\", \"stock\" AS \"stock\"",
-      [Some{D.write_int(p_first_id)}, Some{D.write_int(p_small)}, Some{D.write_text(p_first_title)}, Maybe.map(&2, String, String, D.write_text, p_note), Some{D.write_int(p_second_id)}, Some{D.write_text(p_second_title)}, Some{D.write_int(p_third_id)}, Some{D.write_text(p_third_title)}], 7)
+      [D.param_int(p_first_id), D.param_int(p_small), D.param_text(p_first_title), D.param_text_opt(p_note), D.param_int(p_second_id), D.param_text(p_second_title), D.param_int(p_third_id), D.param_text(p_third_title)], [R.col_int, R.col_int, R.col_int, R.col_text, R.col_text, R.col_bool, R.col_int])
     return R.decode_select(~Row_add_batch, ~decode_add_batch, "add_batch", result)
 
 type Row_add_category is Data:
@@ -42,10 +42,10 @@ def decode_add_category(row: R.Row) -> D.Checked(Row_add_category):
 
 def q_add_category(db: R.Db) -> IO(R.Outcome<List<&2, Row_add_category>>):
   do IO<R.Outcome<List<&2, Row_add_category>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "insert into integration_categories default values returning CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", label AS \"label\"",
       "insert into integration_categories default values returning \"id\" AS \"id\", \"label\" AS \"label\"",
-      [], 2)
+      [], [R.col_int, R.col_text])
     return R.decode_select(~Row_add_category, ~decode_add_category, "add_category", result)
 
 type Row_add_default is Data:
@@ -67,11 +67,32 @@ def decode_add_default(row: R.Row) -> D.Checked(Row_add_default):
 
 def q_add_default(db: R.Db, p_id: D.I64, p_small: D.I64) -> IO(R.Outcome<List<&2, Row_add_default>>):
   do IO<R.Outcome<List<&2, Row_add_default>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "insert into integration_items ( id , small_id ) values ( ?1 , ?2 ) returning CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", CASE typeof(small_id) WHEN 'integer' THEN CAST(small_id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"small_id\", CASE typeof(category_id) WHEN 'integer' THEN CAST(category_id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"category_id\", title AS \"title\", note AS \"note\", CASE typeof(enabled) WHEN 'integer' THEN CAST(enabled AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"enabled\", CASE typeof(stock) WHEN 'integer' THEN CAST(stock AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"stock\"",
       "insert into integration_items ( id , small_id ) values ( $1::bigint , $2::bigint ) returning \"id\" AS \"id\", \"small_id\" AS \"small_id\", \"category_id\" AS \"category_id\", \"title\" AS \"title\", \"note\" AS \"note\", \"enabled\" AS \"enabled\", \"stock\" AS \"stock\"",
-      [Some{D.write_int(p_id)}, Some{D.write_int(p_small)}], 7)
+      [D.param_int(p_id), D.param_int(p_small)], [R.col_int, R.col_int, R.col_int, R.col_text, R.col_text, R.col_bool, R.col_int])
     return R.decode_select(~Row_add_default, ~decode_add_default, "add_default", result)
+
+type Row_cte_top_metrics is Data:
+  Row_cte_top_metrics{col_mid: D.I64, col_title: String, col_mscore: D.F64}
+
+def decode_cte_top_metrics(row: R.Row) -> D.Checked(Row_cte_top_metrics):
+  match row:
+    case raw_mid <> raw_title <> raw_mscore <> Nil{}:
+      do Result<&2, &2, String, Row_cte_top_metrics>:
+        col_mid : D.I64 <- D.required(D.I64, D.read_int, "mid", raw_mid)
+        col_title : String <- D.required(String, D.read_text, "title", raw_title)
+        col_mscore : D.F64 <- D.required(D.F64, D.read_real, "mscore", raw_mscore)
+        return Row_cte_top_metrics{col_mid, col_title, col_mscore}
+    case _: Fail{"unexpected result row width"}
+
+def q_cte_top_metrics(db: R.Db, p_min_score: D.F64) -> IO(R.Outcome<List<&2, Row_cte_top_metrics>>):
+  do IO<R.Outcome<List<&2, Row_cte_top_metrics>>>:
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
+      "with high_metrics ( mid, iid, mscore ) as ( select id AS \"id\", item_id AS \"item_id\", score AS \"score\" from integration_metrics where score >= CAST(?1 AS REAL) ) select CASE typeof(\"h\".\"mid\") WHEN 'integer' THEN CAST(\"h\".\"mid\" AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"mid\", \"i\".\"title\" AS \"title\", CASE typeof(\"h\".\"mscore\") WHEN 'real' THEN CAST(\"h\".\"mscore\" AS TEXT) WHEN 'integer' THEN CAST(\"h\".\"mscore\" AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"mscore\" from high_metrics as h inner join integration_items as i on \"i\".\"id\" = \"h\".\"iid\" order by \"h\".\"mscore\" desc nulls first",
+      "with high_metrics ( mid, iid, mscore ) as ( select \"id\" AS \"id\", \"item_id\" AS \"item_id\", \"score\" AS \"score\" from integration_metrics where score >= $1::double precision ) select \"h\".\"mid\" AS \"mid\", \"i\".\"title\" AS \"title\", \"h\".\"mscore\" AS \"mscore\" from high_metrics as h inner join integration_items as i on \"i\".\"id\" = \"h\".\"iid\" order by \"h\".\"mscore\" desc nulls first",
+      [D.param_real(p_min_score)], [R.col_int, R.col_text, R.col_real])
+    return R.decode_select(~Row_cte_top_metrics, ~decode_cte_top_metrics, "cte_top_metrics", result)
 
 type Row_distinct_stock is Data:
   Row_distinct_stock{col_available: D.I64, col_enabled: Bool}
@@ -87,10 +108,10 @@ def decode_distinct_stock(row: R.Row) -> D.Checked(Row_distinct_stock):
 
 def q_distinct_stock(db: R.Db) -> IO(R.Outcome<List<&2, Row_distinct_stock>>):
   do IO<R.Outcome<List<&2, Row_distinct_stock>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "select distinct CASE typeof(stock) WHEN 'integer' THEN CAST(stock AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"available\", CASE typeof(enabled) WHEN 'integer' THEN CAST(enabled AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"enabled\" from integration_items order by \"integration_items\".\"stock\" desc nulls first, \"integration_items\".\"enabled\" asc nulls last",
       "select distinct \"stock\" AS \"available\", \"enabled\" AS \"enabled\" from integration_items order by \"integration_items\".\"stock\" desc nulls first, \"integration_items\".\"enabled\" asc nulls last",
-      [], 2)
+      [], [R.col_int, R.col_bool])
     return R.decode_select(~Row_distinct_stock, ~decode_distinct_stock, "distinct_stock", result)
 
 type Row_find_escaped_note is Data:
@@ -107,10 +128,10 @@ def decode_find_escaped_note(row: R.Row) -> D.Checked(Row_find_escaped_note):
 
 def q_find_escaped_note(db: R.Db, p_pattern: Maybe<&2, String>) -> IO(R.Outcome<List<&2, Row_find_escaped_note>>):
   do IO<R.Outcome<List<&2, Row_find_escaped_note>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\" from integration_items where note like ?1 escape '~' order by \"integration_items\".\"id\" asc nulls last",
       "select \"id\" AS \"id\", \"note\" AS \"note\" from integration_items where note like $1 escape '~' order by \"integration_items\".\"id\" asc nulls last",
-      [Maybe.map(&2, String, String, D.write_text, p_pattern)], 2)
+      [D.param_text_opt(p_pattern)], [R.col_int, R.col_text])
     return R.decode_select(~Row_find_escaped_note, ~decode_find_escaped_note, "find_escaped_note", result)
 
 type Row_find_note is Data:
@@ -127,11 +148,80 @@ def decode_find_note(row: R.Row) -> D.Checked(Row_find_note):
 
 def q_find_note(db: R.Db, p_note: Maybe<&2, String>) -> IO(R.Outcome<List<&2, Row_find_note>>):
   do IO<R.Outcome<List<&2, Row_find_note>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\" from integration_items where note = ?1 order by \"integration_items\".\"id\" asc nulls last",
       "select \"id\" AS \"id\", \"note\" AS \"note\" from integration_items where note = $1 order by \"integration_items\".\"id\" asc nulls last",
-      [Maybe.map(&2, String, String, D.write_text, p_note)], 2)
+      [D.param_text_opt(p_note)], [R.col_int, R.col_text])
     return R.decode_select(~Row_find_note, ~decode_find_note, "find_note", result)
+
+type Row_group_item_stats is Data:
+  Row_group_item_stats{col_category_id: D.I64, col_item_count: D.I64, col_distinct_stocks: D.I64, col_total_stock: Maybe<&2, D.I64>, col_avg_stock: Maybe<&2, D.F64>, col_min_stock: Maybe<&2, D.I64>, col_max_stock: Maybe<&2, D.I64>}
+
+def decode_group_item_stats(row: R.Row) -> D.Checked(Row_group_item_stats):
+  match row:
+    case raw_category_id <> raw_item_count <> raw_distinct_stocks <> raw_total_stock <> raw_avg_stock <> raw_min_stock <> raw_max_stock <> Nil{}:
+      do Result<&2, &2, String, Row_group_item_stats>:
+        col_category_id : D.I64 <- D.required(D.I64, D.read_int, "category_id", raw_category_id)
+        col_item_count : D.I64 <- D.required(D.I64, D.read_int, "item_count", raw_item_count)
+        col_distinct_stocks : D.I64 <- D.required(D.I64, D.read_int, "distinct_stocks", raw_distinct_stocks)
+        col_total_stock : Maybe<&2, D.I64> <- D.nullable(D.I64, D.read_int, "total_stock", raw_total_stock)
+        col_avg_stock : Maybe<&2, D.F64> <- D.nullable(D.F64, D.read_real, "avg_stock", raw_avg_stock)
+        col_min_stock : Maybe<&2, D.I64> <- D.nullable(D.I64, D.read_int, "min_stock", raw_min_stock)
+        col_max_stock : Maybe<&2, D.I64> <- D.nullable(D.I64, D.read_int, "max_stock", raw_max_stock)
+        return Row_group_item_stats{col_category_id, col_item_count, col_distinct_stocks, col_total_stock, col_avg_stock, col_min_stock, col_max_stock}
+    case _: Fail{"unexpected result row width"}
+
+def q_group_item_stats(db: R.Db, p_min_items: D.I64) -> IO(R.Outcome<List<&2, Row_group_item_stats>>):
+  do IO<R.Outcome<List<&2, Row_group_item_stats>>>:
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
+      "select CASE typeof(\"i\".\"category_id\") WHEN 'integer' THEN CAST(\"i\".\"category_id\" AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"category_id\", CASE typeof(count(*)) WHEN 'integer' THEN CAST(count(*) AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"item_count\", CASE typeof(count(distinct \"i\".\"stock\")) WHEN 'integer' THEN CAST(count(distinct \"i\".\"stock\") AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"distinct_stocks\", CASE typeof(sum(\"i\".\"stock\")) WHEN 'integer' THEN CAST(sum(\"i\".\"stock\") AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"total_stock\", CASE typeof(avg(\"i\".\"stock\")) WHEN 'real' THEN CAST(avg(\"i\".\"stock\") AS TEXT) WHEN 'integer' THEN CAST(avg(\"i\".\"stock\") AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"avg_stock\", CASE typeof(min(\"i\".\"stock\")) WHEN 'integer' THEN CAST(min(\"i\".\"stock\") AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"min_stock\", CASE typeof(max(\"i\".\"stock\")) WHEN 'integer' THEN CAST(max(\"i\".\"stock\") AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"max_stock\" from integration_items as i group by \"i\".\"category_id\" having count(*) >= CAST(?1 AS INTEGER) order by sum(\"i\".\"stock\") desc nulls first",
+      "select \"i\".\"category_id\" AS \"category_id\", count(*) AS \"item_count\", count(distinct \"i\".\"stock\") AS \"distinct_stocks\", CAST(sum(\"i\".\"stock\") AS BIGINT) AS \"total_stock\", CAST(avg(\"i\".\"stock\") AS DOUBLE PRECISION) AS \"avg_stock\", min(\"i\".\"stock\") AS \"min_stock\", max(\"i\".\"stock\") AS \"max_stock\" from integration_items as i group by \"i\".\"category_id\" having count(*) >= $1::bigint order by CAST(sum(\"i\".\"stock\") AS BIGINT) desc nulls first",
+      [D.param_int(p_min_items)], [R.col_int, R.col_int, R.col_int, R.col_int, R.col_real, R.col_int, R.col_int])
+    return R.decode_select(~Row_group_item_stats, ~decode_group_item_stats, "group_item_stats", result)
+
+type Row_insert_category_ignore is Data:
+  Row_insert_category_ignore{col_id: D.I64, col_label: String}
+
+def decode_insert_category_ignore(row: R.Row) -> D.Checked(Row_insert_category_ignore):
+  match row:
+    case raw_id <> raw_label <> Nil{}:
+      do Result<&2, &2, String, Row_insert_category_ignore>:
+        col_id : D.I64 <- D.required(D.I64, D.read_int, "id", raw_id)
+        col_label : String <- D.required(String, D.read_text, "label", raw_label)
+        return Row_insert_category_ignore{col_id, col_label}
+    case _: Fail{"unexpected result row width"}
+
+def q_insert_category_ignore(db: R.Db, p_id: D.I64, p_label: String) -> IO(R.Outcome<List<&2, Row_insert_category_ignore>>):
+  do IO<R.Outcome<List<&2, Row_insert_category_ignore>>>:
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
+      "insert into integration_categories ( id , label ) values ( ?1 , ?2 ) on conflict ( id ) do nothing returning CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", label AS \"label\"",
+      "insert into integration_categories ( id , label ) values ( $1::bigint , $2 ) on conflict ( id ) do nothing returning \"id\" AS \"id\", \"label\" AS \"label\"",
+      [D.param_int(p_id), D.param_text(p_label)], [R.col_int, R.col_text])
+    return R.decode_select(~Row_insert_category_ignore, ~decode_insert_category_ignore, "insert_category_ignore", result)
+
+type Row_join_items_metrics is Data:
+  Row_join_items_metrics{col_id: D.I64, col_title: String, col_category: String, col_score: Maybe<&2, D.F64>, col_measured_on: Maybe<&2, D.Date>, col_meta: Maybe<&2, D.Json>}
+
+def decode_join_items_metrics(row: R.Row) -> D.Checked(Row_join_items_metrics):
+  match row:
+    case raw_id <> raw_title <> raw_category <> raw_score <> raw_measured_on <> raw_meta <> Nil{}:
+      do Result<&2, &2, String, Row_join_items_metrics>:
+        col_id : D.I64 <- D.required(D.I64, D.read_int, "id", raw_id)
+        col_title : String <- D.required(String, D.read_text, "title", raw_title)
+        col_category : String <- D.required(String, D.read_text, "category", raw_category)
+        col_score : Maybe<&2, D.F64> <- D.nullable(D.F64, D.read_real, "score", raw_score)
+        col_measured_on : Maybe<&2, D.Date> <- D.nullable(D.Date, D.read_date, "measured_on", raw_measured_on)
+        col_meta : Maybe<&2, D.Json> <- D.nullable(D.Json, D.read_json, "meta", raw_meta)
+        return Row_join_items_metrics{col_id, col_title, col_category, col_score, col_measured_on, col_meta}
+    case _: Fail{"unexpected result row width"}
+
+def q_join_items_metrics(db: R.Db) -> IO(R.Outcome<List<&2, Row_join_items_metrics>>):
+  do IO<R.Outcome<List<&2, Row_join_items_metrics>>>:
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
+      "select CASE typeof(\"i\".\"id\") WHEN 'integer' THEN CAST(\"i\".\"id\" AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", \"i\".\"title\" AS \"title\", \"c\".\"label\" AS \"category\", CASE typeof(\"m\".\"score\") WHEN 'real' THEN CAST(\"m\".\"score\" AS TEXT) WHEN 'integer' THEN CAST(\"m\".\"score\" AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"score\", \"m\".\"measured_on\" AS \"measured_on\", \"m\".\"meta\" AS \"meta\" from integration_items as i inner join integration_categories as c on \"c\".\"id\" = \"i\".\"category_id\" left join integration_metrics as m on \"m\".\"item_id\" = \"i\".\"id\" order by \"i\".\"id\" asc nulls last",
+      "select \"i\".\"id\" AS \"id\", \"i\".\"title\" AS \"title\", \"c\".\"label\" AS \"category\", \"m\".\"score\" AS \"score\", \"m\".\"measured_on\" AS \"measured_on\", \"m\".\"meta\" AS \"meta\" from integration_items as i inner join integration_categories as c on \"c\".\"id\" = \"i\".\"category_id\" left join integration_metrics as m on \"m\".\"item_id\" = \"i\".\"id\" order by \"i\".\"id\" asc nulls last",
+      [], [R.col_int, R.col_text, R.col_text, R.col_real, R.col_date, R.col_json])
+    return R.decode_select(~Row_join_items_metrics, ~decode_join_items_metrics, "join_items_metrics", result)
 
 type Row_matching_items is Data:
   Row_matching_items{col_id: D.I64, col_title: String}
@@ -147,10 +237,10 @@ def decode_matching_items(row: R.Row) -> D.Checked(Row_matching_items):
 
 def q_matching_items(db: R.Db, p_first: D.I64, p_second: D.I64, p_pattern: String) -> IO(R.Outcome<List<&2, Row_matching_items>>):
   do IO<R.Outcome<List<&2, Row_matching_items>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", title AS \"title\" from integration_items where not ( id not in ( ?1 , ?2 , ?1 ) or title not like ?3 ) order by \"integration_items\".\"id\" desc nulls first",
       "select \"id\" AS \"id\", \"title\" AS \"title\" from integration_items where not ( id not in ( $1::bigint , $2::bigint , $1::bigint ) or title not like $3 ) order by \"integration_items\".\"id\" desc nulls first",
-      [Some{D.write_int(p_first)}, Some{D.write_int(p_second)}, Some{D.write_text(p_pattern)}], 2)
+      [D.param_int(p_first), D.param_int(p_second), D.param_text(p_pattern)], [R.col_int, R.col_text])
     return R.decode_select(~Row_matching_items, ~decode_matching_items, "matching_items", result)
 
 type Row_mixed_width is Data:
@@ -167,10 +257,10 @@ def decode_mixed_width(row: R.Row) -> D.Checked(Row_mixed_width):
 
 def q_mixed_width(db: R.Db, p_shared: D.I64) -> IO(R.Outcome<List<&2, Row_mixed_width>>):
   do IO<R.Outcome<List<&2, Row_mixed_width>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", CASE typeof(small_id) WHEN 'integer' THEN CAST(small_id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"small_id\" from integration_items where small_id = ?1 or id = ?1 order by \"integration_items\".\"id\" asc nulls last",
       "select \"id\" AS \"id\", \"small_id\" AS \"small_id\" from integration_items where small_id = $1::bigint or id = $1::bigint order by \"integration_items\".\"id\" asc nulls last",
-      [Some{D.write_int(p_shared)}], 2)
+      [D.param_int(p_shared)], [R.col_int, R.col_int])
     return R.decode_select(~Row_mixed_width, ~decode_mixed_width, "mixed_width", result)
 
 type Row_notes_nulls_first is Data:
@@ -187,10 +277,10 @@ def decode_notes_nulls_first(row: R.Row) -> D.Checked(Row_notes_nulls_first):
 
 def q_notes_nulls_first(db: R.Db) -> IO(R.Outcome<List<&2, Row_notes_nulls_first>>):
   do IO<R.Outcome<List<&2, Row_notes_nulls_first>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\" from integration_items order by \"integration_items\".\"note\" asc nulls first, \"integration_items\".\"id\" asc nulls last",
       "select \"id\" AS \"id\", \"note\" AS \"note\" from integration_items order by \"integration_items\".\"note\" asc nulls first, \"integration_items\".\"id\" asc nulls last",
-      [], 2)
+      [], [R.col_int, R.col_text])
     return R.decode_select(~Row_notes_nulls_first, ~decode_notes_nulls_first, "notes_nulls_first", result)
 
 type Row_notes_nulls_last is Data:
@@ -207,10 +297,10 @@ def decode_notes_nulls_last(row: R.Row) -> D.Checked(Row_notes_nulls_last):
 
 def q_notes_nulls_last(db: R.Db) -> IO(R.Outcome<List<&2, Row_notes_nulls_last>>):
   do IO<R.Outcome<List<&2, Row_notes_nulls_last>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\" from integration_items order by \"integration_items\".\"note\" desc nulls last, \"integration_items\".\"id\" asc nulls last",
       "select \"id\" AS \"id\", \"note\" AS \"note\" from integration_items order by \"integration_items\".\"note\" desc nulls last, \"integration_items\".\"id\" asc nulls last",
-      [], 2)
+      [], [R.col_int, R.col_text])
     return R.decode_select(~Row_notes_nulls_last, ~decode_notes_nulls_last, "notes_nulls_last", result)
 
 type Row_page_items is Data:
@@ -233,10 +323,10 @@ def q_page_items(db: R.Db, +p_lo: D.I64, +p_hi: D.I64, +p_pattern: String, +p_ex
   act = do R.Action<List<&2, Row_page_items>>:
     R.Action.checked(Unit, valid)
     db => do IO<R.Outcome<List<&2, Row_page_items>>>:
-      result : R.Outcome<R.Rows> <- R.run(db,
+      result : R.Outcome<R.Rows> <- R.run_typed(db,
         "select CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", title AS \"title\", note AS \"note\", CASE typeof(enabled) WHEN 'integer' THEN CAST(enabled AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"enabled\" from integration_items where ( id between ?1 and ?2 and title like ?3 escape '~' ) or ( not ( id in ( ?4 ) ) and title = 'untitled' ) order by \"integration_items\".\"id\" asc nulls last limit ?5 offset ?6",
         "select \"id\" AS \"id\", \"title\" AS \"title\", \"note\" AS \"note\", \"enabled\" AS \"enabled\" from integration_items where ( id between $1::bigint and $2::bigint and title like $3 escape '~' ) or ( not ( id in ( $4::bigint ) ) and title = 'untitled' ) order by \"integration_items\".\"id\" asc nulls last limit $5::bigint offset $6::bigint",
-        [Some{D.write_int(p_lo)}, Some{D.write_int(p_hi)}, Some{D.write_text(p_pattern)}, Some{D.write_int(p_excluded)}, Some{D.write_int(p_count)}, Some{D.write_int(p_skip)}], 4)
+        [D.param_int(p_lo), D.param_int(p_hi), D.param_text(p_pattern), D.param_int(p_excluded), D.param_int(p_count), D.param_int(p_skip)], [R.col_int, R.col_text, R.col_text, R.col_bool])
       return R.decode_select(~Row_page_items, ~decode_page_items, "page_items", result)
   act(db)
 
@@ -253,11 +343,77 @@ def decode_remove_outside(row: R.Row) -> D.Checked(Row_remove_outside):
 
 def q_remove_outside(db: R.Db, p_lo: D.I64, p_hi: D.I64) -> IO(R.Outcome<List<&2, Row_remove_outside>>):
   do IO<R.Outcome<List<&2, Row_remove_outside>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "delete from integration_items where id not between ?1 and ?2 returning CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\"",
       "delete from integration_items where id not between $1::bigint and $2::bigint returning \"id\" AS \"id\"",
-      [Some{D.write_int(p_lo)}, Some{D.write_int(p_hi)}], 1)
+      [D.param_int(p_lo), D.param_int(p_hi)], [R.col_int])
     return R.decode_select(~Row_remove_outside, ~decode_remove_outside, "remove_outside", result)
+
+type Row_subquery_items is Data:
+  Row_subquery_items{col_id: D.I64, col_title: String, col_metric_count: Maybe<&2, D.I64>}
+
+def decode_subquery_items(row: R.Row) -> D.Checked(Row_subquery_items):
+  match row:
+    case raw_id <> raw_title <> raw_metric_count <> Nil{}:
+      do Result<&2, &2, String, Row_subquery_items>:
+        col_id : D.I64 <- D.required(D.I64, D.read_int, "id", raw_id)
+        col_title : String <- D.required(String, D.read_text, "title", raw_title)
+        col_metric_count : Maybe<&2, D.I64> <- D.nullable(D.I64, D.read_int, "metric_count", raw_metric_count)
+        return Row_subquery_items{col_id, col_title, col_metric_count}
+    case _: Fail{"unexpected result row width"}
+
+def q_subquery_items(db: R.Db) -> IO(R.Outcome<List<&2, Row_subquery_items>>):
+  do IO<R.Outcome<List<&2, Row_subquery_items>>>:
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
+      "select CASE typeof(_q.\"id\") WHEN 'integer' THEN CAST(_q.\"id\" AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", _q.\"title\" AS \"title\", CASE typeof(_q.\"metric_count\") WHEN 'integer' THEN CAST(_q.\"metric_count\" AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"metric_count\" from ( select \"i\".\"id\" AS \"id\", \"i\".\"title\" AS \"title\", ( select count(*) AS \"count\" from integration_metrics as m where \"m\".\"item_id\" = \"i\".\"id\" ) AS \"metric_count\" from integration_items as i where \"i\".\"id\" in ( select item_id AS \"item_id\" from integration_metrics where item_id is not null ) and exists ( select 1 AS \"_lit\" from integration_categories as c where \"c\".\"id\" = \"i\".\"category_id\" ) order by \"i\".\"id\" asc nulls last ) as _q",
+      "select \"i\".\"id\" AS \"id\", \"i\".\"title\" AS \"title\", ( select count(*) AS \"count\" from integration_metrics as m where \"m\".\"item_id\" = \"i\".\"id\" ) AS \"metric_count\" from integration_items as i where \"i\".\"id\" in ( select \"item_id\" AS \"item_id\" from integration_metrics where item_id is not null ) and exists ( select 1 AS \"_lit\" from integration_categories as c where \"c\".\"id\" = \"i\".\"category_id\" ) order by \"i\".\"id\" asc nulls last",
+      [], [R.col_int, R.col_text, R.col_int])
+    return R.decode_select(~Row_subquery_items, ~decode_subquery_items, "subquery_items", result)
+
+type Row_subquery_without_metrics is Data:
+  Row_subquery_without_metrics{col_id: D.I64, col_title: String}
+
+def decode_subquery_without_metrics(row: R.Row) -> D.Checked(Row_subquery_without_metrics):
+  match row:
+    case raw_id <> raw_title <> Nil{}:
+      do Result<&2, &2, String, Row_subquery_without_metrics>:
+        col_id : D.I64 <- D.required(D.I64, D.read_int, "id", raw_id)
+        col_title : String <- D.required(String, D.read_text, "title", raw_title)
+        return Row_subquery_without_metrics{col_id, col_title}
+    case _: Fail{"unexpected result row width"}
+
+def q_subquery_without_metrics(db: R.Db) -> IO(R.Outcome<List<&2, Row_subquery_without_metrics>>):
+  do IO<R.Outcome<List<&2, Row_subquery_without_metrics>>>:
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
+      "select CASE typeof(\"i\".\"id\") WHEN 'integer' THEN CAST(\"i\".\"id\" AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", \"i\".\"title\" AS \"title\" from integration_items as i where \"i\".\"id\" not in ( select item_id AS \"item_id\" from integration_metrics where item_id is not null ) and not exists ( select 1 AS \"_lit\" from integration_metrics as m where \"m\".\"item_id\" = \"i\".\"id\" ) and \"i\".\"stock\" >= ( select min(stock) AS \"min\" from integration_items ) order by \"i\".\"id\" asc nulls last",
+      "select \"i\".\"id\" AS \"id\", \"i\".\"title\" AS \"title\" from integration_items as i where \"i\".\"id\" not in ( select \"item_id\" AS \"item_id\" from integration_metrics where item_id is not null ) and not exists ( select 1 AS \"_lit\" from integration_metrics as m where \"m\".\"item_id\" = \"i\".\"id\" ) and \"i\".\"stock\" >= ( select min(stock) AS \"min\" from integration_items ) order by \"i\".\"id\" asc nulls last",
+      [], [R.col_int, R.col_text])
+    return R.decode_select(~Row_subquery_without_metrics, ~decode_subquery_without_metrics, "subquery_without_metrics", result)
+
+type Row_union_labels is Data:
+  Row_union_labels{col_id: D.I64, col_name: String}
+
+def decode_union_labels(row: R.Row) -> D.Checked(Row_union_labels):
+  match row:
+    case raw_id <> raw_name <> Nil{}:
+      do Result<&2, &2, String, Row_union_labels>:
+        col_id : D.I64 <- D.required(D.I64, D.read_int, "id", raw_id)
+        col_name : String <- D.required(String, D.read_text, "name", raw_name)
+        return Row_union_labels{col_id, col_name}
+    case _: Fail{"unexpected result row width"}
+
+def q_union_labels(db: R.Db, +p_lim: D.I64) -> IO(R.Outcome<List<&2, Row_union_labels>>):
+  valid = Bool.pick(Result<&2, &2, String, Unit>, D.nonnegative(p_lim),
+    Done{Unit{}}, Fail{"union_labels: LIMIT and OFFSET must be nonnegative"})
+  act = do R.Action<List<&2, Row_union_labels>>:
+    R.Action.checked(Unit, valid)
+    db => do IO<R.Outcome<List<&2, Row_union_labels>>>:
+      result : R.Outcome<R.Rows> <- R.run_typed(db,
+        "select CASE typeof(_u.\"id\") WHEN 'integer' THEN CAST(_u.\"id\" AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", _u.\"name\" AS \"name\" from ( select id AS \"id\", label AS \"name\" from integration_categories union all select id AS \"id\", title AS \"title\" from integration_items ) as _u order by _u.\"id\" desc nulls first limit ?1",
+        "select \"id\" AS \"id\", \"label\" AS \"name\" from integration_categories union all select \"id\" AS \"id\", \"title\" AS \"title\" from integration_items order by \"id\" desc nulls first limit $1::bigint",
+        [D.param_int(p_lim)], [R.col_int, R.col_text])
+      return R.decode_select(~Row_union_labels, ~decode_union_labels, "union_labels", result)
+  act(db)
 
 type Row_update_note is Data:
   Row_update_note{col_id: D.I64, col_note: Maybe<&2, String>}
@@ -273,10 +429,10 @@ def decode_update_note(row: R.Row) -> D.Checked(Row_update_note):
 
 def q_update_note(db: R.Db, p_note: Maybe<&2, String>, p_id: D.I64) -> IO(R.Outcome<List<&2, Row_update_note>>):
   do IO<R.Outcome<List<&2, Row_update_note>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "update integration_items set note = ?1 where id = ?2 or id = ?2 returning CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", note AS \"note\"",
       "update integration_items set note = $1 where id = $2::bigint or id = $2::bigint returning \"id\" AS \"id\", \"note\" AS \"note\"",
-      [Maybe.map(&2, String, String, D.write_text, p_note), Some{D.write_int(p_id)}], 2)
+      [D.param_text_opt(p_note), D.param_int(p_id)], [R.col_int, R.col_text])
     return R.decode_select(~Row_update_note, ~decode_update_note, "update_note", result)
 
 type Row_update_stock is Data:
@@ -292,8 +448,35 @@ def decode_update_stock(row: R.Row) -> D.Checked(Row_update_stock):
 
 def q_update_stock(db: R.Db, p_stock: D.I64, p_id: D.I64) -> IO(R.Outcome<List<&2, Row_update_stock>>):
   do IO<R.Outcome<List<&2, Row_update_stock>>>:
-    result : R.Outcome<R.Rows> <- R.run(db,
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
       "update integration_items set stock = ?1 where id = ?2 returning CASE typeof(stock) WHEN 'integer' THEN CAST(stock AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"stock\"",
       "update integration_items set stock = $1::bigint where id = $2::bigint returning \"stock\" AS \"stock\"",
-      [Some{D.write_int(p_stock)}, Some{D.write_int(p_id)}], 1)
+      [D.param_int(p_stock), D.param_int(p_id)], [R.col_int])
     return R.decode_select(~Row_update_stock, ~decode_update_stock, "update_stock", result)
+
+type Row_upsert_metric is Data:
+  Row_upsert_metric{col_id: D.I64, col_item_id: Maybe<&2, D.I64>, col_score: D.F64, col_payload: Maybe<&2, D.Blob>, col_measured_on: D.Date, col_recorded_at: D.Timestamp, col_synced_at: Maybe<&2, D.Timestamptz>, col_amount: D.Decimal, col_meta: D.Json}
+
+def decode_upsert_metric(row: R.Row) -> D.Checked(Row_upsert_metric):
+  match row:
+    case raw_id <> raw_item_id <> raw_score <> raw_payload <> raw_measured_on <> raw_recorded_at <> raw_synced_at <> raw_amount <> raw_meta <> Nil{}:
+      do Result<&2, &2, String, Row_upsert_metric>:
+        col_id : D.I64 <- D.required(D.I64, D.read_int, "id", raw_id)
+        col_item_id : Maybe<&2, D.I64> <- D.nullable(D.I64, D.read_int, "item_id", raw_item_id)
+        col_score : D.F64 <- D.required(D.F64, D.read_real, "score", raw_score)
+        col_payload : Maybe<&2, D.Blob> <- D.nullable(D.Blob, D.read_blob, "payload", raw_payload)
+        col_measured_on : D.Date <- D.required(D.Date, D.read_date, "measured_on", raw_measured_on)
+        col_recorded_at : D.Timestamp <- D.required(D.Timestamp, D.read_timestamp, "recorded_at", raw_recorded_at)
+        col_synced_at : Maybe<&2, D.Timestamptz> <- D.nullable(D.Timestamptz, D.read_timestamptz, "synced_at", raw_synced_at)
+        col_amount : D.Decimal <- D.required(D.Decimal, D.read_decimal, "amount", raw_amount)
+        col_meta : D.Json <- D.required(D.Json, D.read_json, "meta", raw_meta)
+        return Row_upsert_metric{col_id, col_item_id, col_score, col_payload, col_measured_on, col_recorded_at, col_synced_at, col_amount, col_meta}
+    case _: Fail{"unexpected result row width"}
+
+def q_upsert_metric(db: R.Db, p_id: D.I64, p_item_id: Maybe<&2, D.I64>, p_score: D.F64, p_payload: Maybe<&2, D.Blob>, p_measured_on: D.Date, p_recorded_at: D.Timestamp, p_synced_at: Maybe<&2, D.Timestamptz>, p_amount: D.Decimal, p_meta: D.Json) -> IO(R.Outcome<List<&2, Row_upsert_metric>>):
+  do IO<R.Outcome<List<&2, Row_upsert_metric>>>:
+    result : R.Outcome<R.Rows> <- R.run_typed(db,
+      "insert into integration_metrics ( id , item_id , score , payload , measured_on , recorded_at , synced_at , amount , meta ) values ( ?1 , ?2 , CAST(?3 AS REAL) , ?4 , ?5 , ?6 , ?7 , CAST(?8 AS NUMERIC) , ?9 ) on conflict ( id ) do update set score = \"integration_metrics\".\"score\" + \"excluded\".\"score\" , payload = coalesce ( \"excluded\".\"payload\" , \"integration_metrics\".\"payload\" ) , amount = \"excluded\".\"amount\" , meta = \"excluded\".\"meta\" returning CASE typeof(id) WHEN 'integer' THEN CAST(id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"id\", CASE typeof(item_id) WHEN 'integer' THEN CAST(item_id AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"item_id\", CASE typeof(score) WHEN 'real' THEN CAST(score AS TEXT) WHEN 'integer' THEN CAST(score AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"score\", CASE typeof(payload) WHEN 'blob' THEN '\\x' || lower(hex(payload)) WHEN 'null' THEN NULL ELSE X'' END AS \"payload\", measured_on AS \"measured_on\", recorded_at AS \"recorded_at\", synced_at AS \"synced_at\", CASE typeof(amount) WHEN 'text' THEN amount WHEN 'integer' THEN CAST(amount AS TEXT) WHEN 'real' THEN CAST(amount AS TEXT) WHEN 'null' THEN NULL ELSE X'' END AS \"amount\", meta AS \"meta\"",
+      "insert into integration_metrics ( id , item_id , score , payload , measured_on , recorded_at , synced_at , amount , meta ) values ( $1::bigint , $2::bigint , $3::double precision , $4::bytea , $5::date , $6::timestamp , $7::timestamptz , $8::numeric , $9 ) on conflict ( id ) do update set score = \"integration_metrics\".\"score\" + \"excluded\".\"score\" , payload = coalesce ( \"excluded\".\"payload\" , \"integration_metrics\".\"payload\" ) , amount = \"excluded\".\"amount\" , meta = \"excluded\".\"meta\" returning \"id\" AS \"id\", \"item_id\" AS \"item_id\", \"score\" AS \"score\", \"payload\" AS \"payload\", \"measured_on\" AS \"measured_on\", \"recorded_at\" AS \"recorded_at\", \"synced_at\" AS \"synced_at\", \"amount\" AS \"amount\", \"meta\" AS \"meta\"",
+      [D.param_int(p_id), D.param_int_opt(p_item_id), D.param_real(p_score), D.param_blob_opt(p_payload), D.param_date(p_measured_on), D.param_timestamp(p_recorded_at), D.param_timestamptz_opt(p_synced_at), D.param_decimal(p_amount), D.param_json(p_meta)], [R.col_int, R.col_int, R.col_real, R.col_blob, R.col_date, R.col_timestamp, R.col_timestamptz, R.col_decimal, R.col_json])
+    return R.decode_select(~Row_upsert_metric, ~decode_upsert_metric, "upsert_metric", result)

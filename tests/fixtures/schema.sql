@@ -16,3 +16,15 @@ CREATE TABLE integration_items (
 );
 
 CREATE INDEX integration_items_title ON integration_items(title, id DESC);
+
+CREATE TABLE integration_metrics (
+  id INTEGER NOT NULL PRIMARY KEY,
+  item_id BIGINT REFERENCES integration_items(id),
+  score DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+  payload BYTEA,
+  measured_on DATE NOT NULL,
+  recorded_at TIMESTAMP NOT NULL,
+  synced_at TIMESTAMPTZ,
+  amount NUMERIC(18, 4) NOT NULL,
+  meta JSON NOT NULL
+);

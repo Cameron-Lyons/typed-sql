@@ -4,6 +4,13 @@ type SqlType is Data:
   SqlInt{}
   SqlText{}
   SqlBool{}
+  SqlReal{}
+  SqlBlob{}
+  SqlDate{}
+  SqlTimestamp{}
+  SqlTimestamptz{}
+  SqlDecimal{}
+  SqlJson{}
 
 type Field is Data:
   Field{name: String, kind: SqlType, nullable: Bool}
@@ -36,12 +43,34 @@ def require(ok: Bool, msg: String) -> Checked(Unit):
     case True{}: Done{Unit{}}
     case False{}: Fail{msg}
 
+def sql_type_tag(k: SqlType) -> U32:
+  match k:
+    case SqlInt{}: 0
+    case SqlText{}: 1
+    case SqlBool{}: 2
+    case SqlReal{}: 3
+    case SqlBlob{}: 4
+    case SqlDate{}: 5
+    case SqlTimestamp{}: 6
+    case SqlTimestamptz{}: 7
+    case SqlDecimal{}: 8
+    case SqlJson{}: 9
+
 def same_kind(a: SqlType, b: SqlType) -> Bool:
-  match a b:
-    case SqlInt{} SqlInt{}: True{}
-    case SqlText{} SqlText{}: True{}
-    case SqlBool{} SqlBool{}: True{}
-    case _ _: False{}
+  U32.is_eq(sql_type_tag(a), sql_type_tag(b))
+
+def is_numeric_kind(k: SqlType) -> Bool:
+  match k:
+    case SqlInt{}: True{}
+    case SqlReal{}: True{}
+    case SqlDecimal{}: True{}
+    case _: False{}
+
+def is_ordered_kind(k: SqlType) -> Bool:
+  match k:
+    case SqlBool{}: False{}
+    case SqlJson{}: False{}
+    case _: True{}
 
 def strip_bom(s: String) -> String:
   match s:

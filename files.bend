@@ -139,6 +139,17 @@ def is_regular(info: Fs.Info) -> Bool:
     case Fs.Info{Fs.Regular{}, _, _}: True{}
     case _: False{}
 
+def is_dir(info: Fs.Info) -> Bool:
+  match info:
+    case Fs.Info{Fs.Directory{}, _, _}: True{}
+    case _: False{}
+
+def is_directory(+path: String) -> IO(Bool):
+  do IO<Bool>:
+    metadata : Result<&1, &1, U32 & String, Fs.Info> <- Fs.stat(path)
+    info : Fs.Info <- result(Fs.Info, path, metadata)
+    return is_dir(info)
+
 def regular_file(+path: String) -> IO(Bool):
   do IO<Bool>:
     metadata : Result<&1, &1, U32 & String, Fs.Info> <- Fs.stat(path)

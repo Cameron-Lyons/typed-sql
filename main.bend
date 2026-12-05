@@ -11,6 +11,39 @@ import ./migrations.bend as Mig
 def Queries() -> Data:
   List<&2, M.Query>
 
+def read_migrations(names: F.Strings, +dir: String, acc: S.History) -> IO(S.History):
+  match names:
+    case Nil{}: IO.pure(S.History, acc)
+    case +name <> tail:
+      do IO<S.History>:
+        +path : String = Fs.path.join(dir, name)
+        source : String <- F.read(path)
+        m : S.Migration <- F.checked(S.Migration, path, S.parse(name, source))
+        read_migrations(tail, dir, m <> acc)
+
+def load_migrations(+dir: String) -> IO(S.History):
+  do IO<S.History>:
+    +names : F.Strings <- F.sql_files(dir)
+    F.checked(Unit, dir, M.require(Bool.not(List.is_empty(&2, String, names)), "no .sql migration files"))
+    ms : S.History <- read_migrations(names, dir, Nil{})
+    F.checked(S.History, dir, S.ordered(ms))
+
+def load_schema_kind(is_dir: Bool, +path: String) -> IO(M.Schema):
+  match is_dir:
+    case True{}:
+      do IO<M.Schema>:
+        history : S.History <- load_migrations(path)
+        F.checked(M.Schema, path, C.schema_from_migrations(history))
+    case False{}:
+      do IO<M.Schema>:
+        ddl : String <- F.read(path)
+        F.checked(M.Schema, path, C.schema(ddl))
+
+def load_schema(+path: String) -> IO(M.Schema):
+  do IO<M.Schema>:
+    dir : Bool <- F.is_directory(path)
+    load_schema_kind(dir, path)
+
 def read_queries(~A: Data, ~collect: A -> String -> C.Plan -> A,
   names: F.Strings, +dir: String, +tables: M.Schema, acc: A) -> IO(A):
   match names:
@@ -26,8 +59,7 @@ def read_queries(~A: Data, ~collect: A -> String -> C.Plan -> A,
 def load_queries(~A: Data, ~collect: A -> String -> C.Plan -> A,
   +schema: String, +dir: String, initial: A) -> IO(A):
   do IO<A>:
-    ddl : String <- F.read(schema)
-    tables : M.Schema <- F.checked(M.Schema, schema, C.schema(ddl))
+    tables : M.Schema <- load_schema(schema)
     +names : F.Strings <- F.sql_files(dir)
     F.checked(Unit, dir, M.require(Bool.not(List.is_empty(&2, String, names)), "no .sql query files"))
     read_queries(~A, ~collect, names, dir, tables, initial)
@@ -85,16 +117,6 @@ def generate_cmd(program: String, schema: String, dir: String, +out: String, tar
   do IO<Unit>:
     F.checked(Unit, out, M.require(F.valid_output(out), "expected an importable .bend output filename"))
     generate_for_target(target, program, schema, dir, out, verify)
-
-def read_migrations(names: F.Strings, +dir: String, acc: S.History) -> IO(S.History):
-  match names:
-    case Nil{}: IO.pure(S.History, acc)
-    case +name <> tail:
-      do IO<S.History>:
-        +path : String = Fs.path.join(dir, name)
-        source : String <- F.read(path)
-        m : S.Migration <- F.checked(S.Migration, path, S.parse(name, source))
-        read_migrations(tail, dir, m <> acc)
 
 type MigrateMode is Data:
   MigrateApply{}
@@ -194,13 +216,6 @@ def with_db(mode: MigrateMode, r: Result<&1, &1, String, R.Db>, ms: S.History) -
   match r:
     case Fail{why}: IO.die(Unit, 1, why)
     case Done{db}: run_migrate_mode(mode, ms, db)
-
-def load_migrations(+dir: String) -> IO(S.History):
-  do IO<S.History>:
-    +names : F.Strings <- F.sql_files(dir)
-    F.checked(Unit, dir, M.require(Bool.not(List.is_empty(&2, String, names)), "no .sql migration files"))
-    ms : S.History <- read_migrations(names, dir, Nil{})
-    F.checked(S.History, dir, S.ordered(ms))
 
 def migrate(mode: MigrateMode, +dir: String, open_db: IO(Result<&1, &1, String, R.Db>)) -> IO(Unit):
   do IO<Unit>:
@@ -329,8 +344,8 @@ def version() -> String:
   "typed-sql 0.2.0"
 
 def usage() -> String:
-  "typed-sql check SCHEMA.sql QUERY_DIR\n"
-    ++ "typed-sql generate [--check] [--package PACKAGE] SCHEMA.sql QUERY_DIR OUTPUT.bend [LIB_DIR]\n"
+  "typed-sql check SCHEMA_OR_MIGRATIONS QUERY_DIR\n"
+    ++ "typed-sql generate [--check] [--package PACKAGE] SCHEMA_OR_MIGRATIONS QUERY_DIR OUTPUT.bend [LIB_DIR]\n"
     ++ "typed-sql migrate [--dry-run] sqlite DATABASE MIGRATION_DIR\n"
     ++ "typed-sql migrate [--dry-run] postgres MIGRATION_DIR\n"
     ++ "typed-sql migrate status sqlite DATABASE MIGRATION_DIR\n"

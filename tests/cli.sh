@@ -76,6 +76,7 @@ expect_usage migrate --dry-run status sqlite catalog.db migrations
 expect_usage migrate status --dry-run sqlite catalog.db migrations
 
 typed-sql check "$schema" queries
+typed-sql check migrations queries
 test "$(typed-sql --version)" = 'typed-sql 0.2.0'
 test "$(typed-sql -V)" = 'typed-sql 0.2.0'
 typed-sql --help >"$tmp/help"
@@ -102,7 +103,31 @@ touch -t 200001010000 "$output"
 before=$(ls -ldin "$output")
 typed-sql generate --check "$schema" queries "$output"
 typed-sql generate --check "$schema" queries "$output" "$lib"
+typed-sql generate --check migrations queries "$output"
+typed-sql generate --check migrations queries "$output" "$lib"
 test "$before" = "$(ls -ldin "$output")"
+
+# Migrations directory replay handles ALTER TABLE evolution (ADD/RENAME/DROP COLUMN, RENAME TO).
+mkdir -p evolved-migrations evolved-queries
+cat >evolved-migrations/001_init.sql <<'SQL'
+CREATE TABLE items_v1 (id BIGINT PRIMARY KEY NOT NULL, old_name TEXT NOT NULL, obsolete TEXT);
+SQL
+cat >evolved-migrations/002_evolve.sql <<'SQL'
+ALTER TABLE items_v1 RENAME COLUMN old_name TO label;
+ALTER TABLE items_v1 ADD COLUMN rating DOUBLE PRECISION NOT NULL DEFAULT 0.0;
+ALTER TABLE items_v1 DROP COLUMN obsolete;
+ALTER TABLE items_v1 RENAME TO items_v2;
+INSERT INTO items_v2 (id, label, rating) VALUES (1, 'ok', 4.5);
+SQL
+cat >evolved-queries/find_evolved.sql <<'SQL'
+SELECT id, label, rating FROM items_v2 WHERE rating >= :min_rating ORDER BY id ASC;
+SQL
+typed-sql check evolved-migrations evolved-queries
+typed-sql generate evolved-migrations evolved-queries generated/evolved.bend
+typed-sql generate --check evolved-migrations evolved-queries generated/evolved.bend
+printf '%s\n' 'SELECT obsolete FROM items_v2;' >evolved-queries/bad_dropped.sql
+expect_error 'unknown column' typed-sql check evolved-migrations evolved-queries
+rm evolved-queries/bad_dropped.sql generated/evolved.bend
 
 # BendHub --package mode emits portable package imports without needing local
 # runtime files or importable directory names in the install/output paths.

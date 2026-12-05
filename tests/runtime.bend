@@ -1,6 +1,8 @@
 # Run without arguments for SQLite, or with a local Postgres port, user and db.
 import Base
 import ../runtime.bend as R
+import ../decode.bend as D
+import ../rows.bend as RowData
 
 def rows_equal(rows: R.Rows) -> Bool:
   match rows:
@@ -217,6 +219,96 @@ def sqlite_helpers_check(db: R.Db) -> IO(R.Db):
         R.close(R.SQLite{999999})
         return R.SQLite{id}
 
+def unwrap_real(r: D.Checked(D.F64)) -> D.F64:
+  match r:
+    case Done{x}: x
+    case Fail{_}: D.real_from_u32(0)
+
+def typed_blob_ok(rows: R.Rows) -> Bool:
+  match rows:
+    case [[Some{a}], [Some{b}]]:
+      String.eq(a, "\\x") && String.eq(b, "\\x00017f80ff")
+    case _: False{}
+
+def typed_real_ok(rows: R.Rows) -> Bool:
+  match rows:
+    case [[Some{a}], [Some{+b}], [Some{+c}]]:
+      String.eq(a, "0.30000000000000004") &&
+        (String.eq(b, "Inf") || String.eq(b, "Infinity")) &&
+        (String.eq(c, "-Inf") || String.eq(c, "-Infinity"))
+    case _: False{}
+
+def check_typed_rows(ok: Bool, result: R.Outcome<R.Rows>) -> IO(R.Db):
+  match result:
+    case R.Good{db, _}: assert_rows(ok, db)
+    case R.Bad{db, error}:
+      do IO<R.Db>:
+        R.close(db)
+        IO.die(R.Db, 1, error)
+    case R.Disconnected{error}: IO.die(R.Db, 1, error)
+
+def check_blob_res(result: R.Outcome<R.Rows>) -> IO(R.Db):
+  match result:
+    case R.Good{db, rows}: assert_rows(typed_blob_ok(rows), db)
+    case R.Bad{db, error}:
+      do IO<R.Db>:
+        R.close(db)
+        IO.die(R.Db, 1, error)
+    case R.Disconnected{error}: IO.die(R.Db, 1, error)
+
+def check_real_res(result: R.Outcome<R.Rows>) -> IO(R.Db):
+  match result:
+    case R.Good{db, rows}: assert_rows(typed_real_ok(rows), db)
+    case R.Bad{db, error}:
+      do IO<R.Db>:
+        R.close(db)
+        IO.die(R.Db, 1, error)
+    case R.Disconnected{error}: IO.die(R.Db, 1, error)
+
+def sqlite_nan_check(db: R.Db) -> IO(R.Db):
+  match db:
+    case R.Postgres{conn}: IO.pure(R.Db, R.Postgres{conn})
+    case R.SQLite{id}:
+      do IO<R.Db>:
+        nan_v : D.F64 = unwrap_real(D.read_real("NaN"))
+        res : R.Outcome<R.Rows> <- R.run_typed(R.SQLite{id},
+          "INSERT INTO test_typed (id, score) VALUES (99, CAST(?1 AS REAL))",
+          "", [D.param_real(nan_v)], Nil{})
+        rejected(res)
+
+def typed_params_checks(db: R.Db) -> IO(R.Db):
+  +ddl : String = "CREATE TEMPORARY TABLE test_typed (id INTEGER PRIMARY KEY, score DOUBLE PRECISION, raw BYTEA)"
+  +ins_sq : String = "INSERT INTO test_typed (id, score, raw) VALUES (?1, CAST(?2 AS REAL), ?3)"
+  +ins_pg : String = "INSERT INTO test_typed (id, score, raw) VALUES ($1::bigint, $2::double precision, $3::bytea)"
+  +sel_blob_sq : String = "SELECT CASE typeof(raw) WHEN 'blob' THEN '\\x' || lower(hex(raw)) WHEN 'null' THEN NULL ELSE X'' END FROM test_typed WHERE raw IS NOT NULL ORDER BY id"
+  +sel_blob_pg : String = "SELECT raw FROM test_typed WHERE raw IS NOT NULL ORDER BY id"
+  +sel_real_sq : String = "SELECT CASE typeof(score) WHEN 'real' THEN CAST(score AS TEXT) WHEN 'integer' THEN CAST(score AS TEXT) WHEN 'null' THEN NULL ELSE X'' END FROM test_typed WHERE score IS NOT NULL ORDER BY id"
+  +sel_real_pg : String = "SELECT score FROM test_typed WHERE score IS NOT NULL ORDER BY id"
+  do IO<R.Db>:
+    c0 : R.Outcome<R.Rows> <- R.run_typed(db, ddl, ddl, Nil{}, Nil{})
+    d0 : R.Db <- success(c0, False{})
+    r_fin : D.F64 = unwrap_real(D.read_real("0.30000000000000004"))
+    r_inf : D.F64 = unwrap_real(D.read_real("Inf"))
+    r_ninf : D.F64 = unwrap_real(D.read_real("-Inf"))
+    i1 : R.Outcome<R.Rows> <- R.run_typed(d0, ins_sq, ins_pg,
+      [RowData.TextParam{"1"}, D.param_real(r_fin), D.param_blob(RowData.Blob{Nil{}})], Nil{})
+    d1 : R.Db <- success(i1, False{})
+    i2 : R.Outcome<R.Rows> <- R.run_typed(d1, ins_sq, ins_pg,
+      [RowData.TextParam{"2"}, D.param_real(r_inf), D.param_blob(RowData.Blob{[0, 1, 127, 128, 255]})], Nil{})
+    d2 : R.Db <- success(i2, False{})
+    i3 : R.Outcome<R.Rows> <- R.run_typed(d2, ins_sq, ins_pg,
+      [RowData.TextParam{"3"}, D.param_real(r_ninf), RowData.NullParam{}], Nil{})
+    d3 : R.Db <- success(i3, False{})
+    # BadParam fails cleanly before executing SQL
+    bad_p : R.Outcome<R.Rows> <- R.run_typed(d3, ins_sq, ins_pg,
+      [RowData.TextParam{"4"}, RowData.NullParam{}, D.param_blob(RowData.Blob{[256]})], Nil{})
+    d4 : R.Db <- rejected(bad_p)
+    d5 : R.Db <- sqlite_nan_check(d4)
+    rb : R.Outcome<R.Rows> <- R.run_typed(d5, sel_blob_sq, sel_blob_pg, Nil{}, [R.col_blob])
+    d6 : R.Db <- check_blob_res(rb)
+    rr : R.Outcome<R.Rows> <- R.run_typed(d6, sel_real_sq, sel_real_pg, Nil{}, [R.col_real])
+    check_real_res(rr)
+
 def exercise(db: R.Db) -> IO(Unit):
   +ddl : String = "CREATE TEMPORARY TABLE test_runtime (id BIGINT PRIMARY KEY, name TEXT, note TEXT, parent BIGINT REFERENCES test_runtime(id))"
   +sqlite_insert : String = "INSERT INTO test_runtime (id, name, note) VALUES (?1, ?2, ?3)"
@@ -241,7 +333,8 @@ def exercise(db: R.Db) -> IO(Unit):
     dbbusy : R.Db <- busy_timeout_checks(dbactions)
     dbhelpers : R.Db <- sqlite_helpers_check(dbbusy)
     clean : R.Db <- storage_classes(dbhelpers)
-    e : R.Outcome<R.Rows> <- R.run(clean, "SELECT CAST(id AS TEXT), name, note FROM test_runtime ORDER BY id", "SELECT id, name, note FROM test_runtime ORDER BY id", Nil{}, 3)
+    dbtyped : R.Db <- typed_params_checks(clean)
+    e : R.Outcome<R.Rows> <- R.run(dbtyped, "SELECT CAST(id AS TEXT), name, note FROM test_runtime ORDER BY id", "SELECT id, name, note FROM test_runtime ORDER BY id", Nil{}, 3)
     db5 : R.Db <- success(e, True{})
     R.close(db5)
     IO.print("runtime tests passed")
