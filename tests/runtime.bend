@@ -1,4 +1,5 @@
-# Run without arguments for SQLite, or with a local Postgres port, user and db.
+# Run without arguments for SQLite, or with a local PostgreSQL port, user and
+# database.
 import Base
 import ../runtime.bend as R
 import bend-kit-postgres@0.3.1.1/postgres.bend as Pg

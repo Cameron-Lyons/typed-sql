@@ -20,13 +20,13 @@ type Db is Type:
   Postgres{conn: Pg.Conn}
 
 # Bad returns the live connection, so its owner can roll back a transaction.
-# The Postgres driver closes the connection on a transport/protocol failure.
+# The PostgreSQL driver closes the connection on a transport or protocol failure.
 type Outcome<-A: Data> is Type:
   Good{db: Db, value: A}
   Bad{db: Db, message: String}
   Disconnected{message: String}
 
-# Actions thread the affine session through queries and stop at the first error.
+# Actions pass the affine session through each query and stop at the first error.
 # Wrap a generated call as `db => q_name(db, args)` to compose it here.
 def Action(-A: Data) -> Type:
   Db -> IO(Outcome<A>)
@@ -144,7 +144,7 @@ type Output is Data:
   Discard{}
 
 # The first row provides the result shape. With no rows, the SQLite driver has
-# no column metadata to inspect. Width zero is the command/unchecked-row mode.
+# no column metadata to inspect. Width zero means a command or an unchecked row.
 def check_width(ready: Bool, output: Output, stmt: U32) -> SqlIO(Unit):
   match ready output:
     case True{} Read{1n+width}:
@@ -357,7 +357,7 @@ def transact(-A: Data, start: Action(Rows), action: Action(A), db: Db) -> IO(Out
     transaction_started(A, result, action)
 
 # The action must leave transaction control to this wrapper. A successful action
-# commits; a failed action or commit rolls back. A failed BEGIN leaves db alone.
+# commits. A failed action or commit rolls back. A failed BEGIN leaves db alone.
 def transaction(-A: Data, action: Action(A), db: Db) -> IO(Outcome<A>):
   transact(A, begin, action, db)
 

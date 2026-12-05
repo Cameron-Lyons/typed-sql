@@ -69,7 +69,7 @@ cp "$output" "$tmp/expected.bend"
 PWD=/stale typed-sql generate "$schema" queries "$output" "$lib"
 cmp "$tmp/expected.bend" "$output"
 
-# Verification is suitable for CI: it detects stale or missing output without
+# CI can run `generate --check`. It detects stale or missing output without
 # replacing the module or creating a missing one.
 before=$(stat -c '%i %y' "$output")
 typed-sql generate --check "$schema" queries "$output"
@@ -103,7 +103,8 @@ cmp "$root/runtime.bend" "$lib/runtime.bend"
 printf '%s\n' 'SELECT missing FROM books;' >queries/invalid.sql
 expect_error 'unknown column' typed-sql generate "$schema" queries "$output"
 cmp "$tmp/expected.bend" "$output"
-# Overlong, surrogate, out-of-range, stray continuation, and truncated UTF-8.
+# Reject overlong, surrogate, out-of-range, stray continuation, and truncated
+# UTF-8 sequences.
 for invalid in '\0300\0257' '\0355\0240\0200' '\0364\0220\0200\0200' '\0200' '\0360\0237'; do
     printf 'SELECT title FROM books; -- %b' "$invalid" >queries/invalid.sql
     expect_error 'invalid UTF-8' typed-sql generate "$schema" queries "$output"
@@ -111,7 +112,7 @@ for invalid in '\0300\0257' '\0355\0240\0200' '\0364\0220\0200\0200' '\0200' '\0
 done
 rm queries/invalid.sql
 
-# A UTF-8 sequence may cross a 64 KiB input chunk; a bad continuation must
+# A UTF-8 sequence can cross a 64 KiB input chunk. A bad continuation must
 # still fail without replacing a generated module.
 prefix='SELECT title FROM books; -- '
 {
@@ -135,7 +136,7 @@ expect_error 'duplicate migration version' typed-sql migrate sqlite unopened.db 
 test ! -e unopened.db
 expect_error 'duplicate migration version' env PGPORT=invalid typed-sql migrate postgres duplicates
 
-# Paths are passed literally, including shell syntax, quotes, and newlines.
+# The CLI passes paths literally, including shell syntax, quotes, and newlines.
 odd='queries $(touch injected-dollar) `touch injected-backtick`'
 odd="$odd 'quoted
 directory"
@@ -149,7 +150,8 @@ typed-sql generate --check "$schema" "$odd" "$odd-output/queries.bend"
 test ! -e injected-dollar
 test ! -e injected-backtick
 
-# A real replacement character is valid input, as are two- and four-byte text.
+# A real replacement character is valid input. So are two-byte and four-byte
+# characters.
 cat >>migrations/002_catalog.sql <<'SQL'
 INSERT INTO books (id, title, author, in_print) VALUES (2, 'Café � 🐈', NULL, FALSE);
 SQL

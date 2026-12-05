@@ -13,8 +13,9 @@ import ./fixtures/generated.bend as Q
 def integer(n: U32) -> D.I64:
   Int.I64.from_u32(n)
 
-# Read integer test inputs at runtime: Bend 2.0.40's native compiler cannot
-# specialize several 64-bit Word constants in the same call (arity > 247).
+# Read integer test inputs at runtime. Bend 2.0.40's native compiler cannot
+# specialize several 64-bit Word constants in the same call, and it reports an
+# arity over 247.
 def numbers(args: List<&2, String>) -> D.Checked(List<&2, D.I64>):
   match args:
     case Nil{}: Done{Nil{}}

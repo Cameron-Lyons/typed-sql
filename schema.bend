@@ -11,8 +11,9 @@ def same_kind(a: M.SqlType, b: M.SqlType) -> Bool:
 def contains(xs: L.Tokens, name: String) -> Bool:
   List.contains(~String, ~String.eq, xs, name)
 
-# A conservative set of SQL words for portable unquoted identifiers.
-# Bucketed by first character to avoid scanning all 178 words per identifier.
+# The checker rejects these SQL words as unquoted identifiers so that names stay
+# portable. The list is conservative. It is bucketed by first character, so a
+# lookup does not scan all 178 words.
 def reserved_a_f(code: U32, s: String) -> Bool:
   match code:
     case 97:
@@ -361,7 +362,7 @@ def constraint_step(ts: L.Tokens, column: String, opts: Options) -> M.Checked(Op
     case word <> rest: constraint_keyword(word, rest, column, opts)
     case Nil{}: Fail{"expected column constraint"}
 
-# A sub-parser returns the unconsumed suffix; fuel bounds the iteration.
+# A sub-parser returns the unconsumed suffix. Fuel bounds the iteration.
 def constraints_go(fuel: Nat, +column: String, state: M.Checked(OptionsResult)) -> M.Checked(Options):
   match fuel state:
     case _ Fail{msg}: Fail{msg}

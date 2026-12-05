@@ -71,8 +71,8 @@ def apply_locked(xs: S.History) -> R.Action(U32):
     count : U32 <- apply_each(todo, 0)
     return count
 
-# Begin outside the rollback handler: a failed BEGIN never gives us ownership
-# of a transaction. BEGIN IMMEDIATE also serializes competing SQLite writers.
+# Begin outside the rollback handler. A failed BEGIN never gives the runner
+# ownership of a transaction. BEGIN IMMEDIATE also serializes competing SQLite writers.
 def transaction(xs: S.History) -> R.Action(U32):
   db => R.transact(U32, R.begin_migration, apply_locked(xs), db)
 

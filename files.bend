@@ -89,7 +89,8 @@ def read_chunk_pair(pair: File & Result<&1, &1, U32 & String, List<&2, U32>>,
   (file, read_chunk(data, size, remaining, state))
 
 # Keep only one 64 KiB byte chunk alongside the decoded text. The UTF-8
-# continuation state crosses chunk boundaries; short reads fail atomically.
+# continuation state carries across chunk boundaries. A short read fails the
+# whole file read.
 def read_chunks(fuel: Nat, +path: String, progress: File & M.Checked(Reading)) -> IO(String):
   match fuel progress:
     case _ Tuple{file, Fail{why}}:
@@ -270,8 +271,8 @@ def executable_info(info: Result<&1, &1, U32 & String, Fs.Info>, +path: String) 
         return executable_status(response)
     case _: IO.pure(Bool, False{})
 
-# Search PATH in Bend, preserving empty entries (the current directory), and
-# pass literal arguments to the small OS utilities; no shell parses user paths.
+# Search PATH in Bend and treat an empty entry as the current directory. Pass
+# literal arguments to the OS utilities, so no shell parses user paths.
 def find_command(paths: Strings, +program: String) -> IO(String):
   match paths:
     case Nil{}: IO.die(String, 1, program ++ ": executable not found in PATH")

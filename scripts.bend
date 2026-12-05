@@ -97,8 +97,8 @@ def admit(sql: String, acc: Strings) -> M.Checked(Strings):
 def finish_stmt(buf: String, acc: Strings) -> M.Checked(Strings):
   admit(skip_trivia(String.reverse(String.trim_start(buf))), acc)
 
-# Split one character per step. Pending delimiters stay in the state, avoiding
-# the compiler expansion from matching deep source strings against every mode.
+# Split one character per step. Pending delimiters stay in the state, so the
+# compiler does not expand a match of deep source strings against every mode.
 type ScanMode is Data:
   SqlPlain{}
   Prefix{code: U32}
