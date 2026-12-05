@@ -80,11 +80,14 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 -o "$BEND_ARCHIVE" "https://github.com/bendlang/bend/releases/download/v2.0.40/$BEND_ARCHIVE"
-          if command -v sha256sum >/dev/null 2>&1; then
-            printf '%s  %s\n' "$BEND_SHA256" "$BEND_ARCHIVE" | sha256sum --check --strict
-          else
-            printf '%s  %s\n' "$BEND_SHA256" "$BEND_ARCHIVE" | shasum -a 256 -c -
-          fi
+          case "$(uname -s)" in
+            Darwin)
+              printf '%s  %s\n' "$BEND_SHA256" "$BEND_ARCHIVE" | shasum -a 256 -c -
+              ;;
+            *)
+              printf '%s  %s\n' "$BEND_SHA256" "$BEND_ARCHIVE" | sha256sum --check --strict
+              ;;
+          esac
           mkdir -p "$HOME/.bend"
           tar -xzf "$BEND_ARCHIVE" -C "$HOME/.bend" --strip-components=1
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
@@ -113,7 +116,7 @@ jobs:
           cp "$RUNNER_TEMP/typed-sql" "$stage_dir/typed-sql"
           chmod 755 "$stage_dir/typed-sql"
           cp runtime.bend decode.bend LICENSE README.md "$stage_dir/"
-          tar -C "$RUNNER_TEMP/release" -czf "$RUNNER_TEMP/dist/${stage_name}.tar.gz" "$stage_name"
+          COPYFILE_DISABLE=1 tar -C "$RUNNER_TEMP/release" -czf "$RUNNER_TEMP/dist/${stage_name}.tar.gz" "$stage_name"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
