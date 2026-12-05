@@ -30,10 +30,10 @@ jobs:
           tar -xzf "$archive" -C "$HOME/.bend" --strip-components=1
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
 
-      # Bend 2.0.40 peaks at ~8.5-9.3 GiB RAM emitting main.bend and the heavy
-      # checker-importing suites (checker, query_features, fuzz) to C, exceeding
-      # standard macos-15 runners' 7 GiB RAM. Emit their portable C11 once on
-      # Linux and compile natively on each target OS.
+      # Bend 2.0.40 uses 8.5 to 9.3 GiB of RAM when emitting main.bend and the
+      # checker suites (checker, query_features, fuzz) to C, which exceeds the
+      # 7 GiB limit on macos-15 runners. Emit portable C11 once on Linux and
+      # compile it natively on each target OS.
       - name: Emit portable C for CLI and checker suites
         run: |
           mkdir -p "$RUNNER_TEMP/portable-c"
@@ -157,7 +157,6 @@ jobs:
           grep -Fq '002_catalog.sql: applied (' "$RUNNER_TEMP/pg-status-after"
           ! grep -Fq 'applied (unknown)' "$RUNNER_TEMP/pg-status-after"
 
-          # Exercise DATABASE_URL + migrate down (--dry-run, --steps 1, missing down error, re-up).
           db_url="postgres://postgres@127.0.0.1:${PGPORT}/postgres?sslmode=disable&connect_timeout=10"
           env -u PGHOST -u PGPORT -u PGUSER -u PGDATABASE -u PGSSLMODE DATABASE_URL="$db_url" \
             "$RUNNER_TEMP/typed-sql" migrate down --dry-run postgres "$mig_dir" >"$RUNNER_TEMP/pg-down-dry"
@@ -251,7 +250,6 @@ jobs:
           test -n "$pg_tls_port"
           docker exec typed-sql-pg-tls psql -U pguser -d pgtls -v ON_ERROR_STOP=1 -c "SHOW ssl;" | grep -Fq 'on'
 
-          # 1. Untrusted CA must fail under PGSSLMODE=verify-full.
           if PGHOST=localhost PGPORT="$pg_tls_port" PGUSER=pguser PGPASSWORD=scram-secret-pw \
              PGDATABASE=pgtls PGSSLMODE=verify-full \
              "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$tls_dir/untrusted.out" 2>&1; then
@@ -259,18 +257,15 @@ jobs:
             exit 1
           fi
 
-          # 2. SSL_CERT_FILE works via OpenSSL SSL_CTX_set_default_verify_paths.
           SSL_CERT_FILE="$tls_dir/ca.crt" PGHOST=localhost PGPORT="$pg_tls_port" PGUSER=pguser \
             PGPASSWORD=scram-secret-pw PGDATABASE=pgtls PGSSLMODE=verify-full \
             "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$tls_dir/ssl-cert-file.out"
           grep -Fxq '001_books.sql: pending' "$tls_dir/ssl-cert-file.out"
           grep -Fxq '002_catalog.sql: pending' "$tls_dir/ssl-cert-file.out"
 
-          # 3. Install test CA into the system trust store so verify-full works without SSL_CERT_FILE.
           sudo cp "$tls_dir/ca.crt" /usr/local/share/ca-certificates/typed-sql-ci.crt
           sudo update-ca-certificates
 
-          # 4. Wrong hostname (127.0.0.1 vs DNS:localhost SAN) must fail under verify-full.
           if PGHOST=127.0.0.1 PGPORT="$pg_tls_port" PGUSER=pguser PGPASSWORD=scram-secret-pw \
              PGDATABASE=pgtls PGSSLMODE=verify-full \
              "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$tls_dir/wrong-host.out" 2>&1; then
@@ -278,7 +273,6 @@ jobs:
             exit 1
           fi
 
-          # 5. Wrong SCRAM-SHA-256 password must fail authentication.
           if PGHOST=localhost PGPORT="$pg_tls_port" PGUSER=pguser PGPASSWORD=wrong-password \
              PGDATABASE=pgtls PGSSLMODE=verify-full \
              "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$tls_dir/wrong-pw.out" 2>&1; then
@@ -286,7 +280,6 @@ jobs:
             exit 1
           fi
 
-          # 6. Exercise CLI migrate status, --dry-run, and apply over TLS verify-full + SCRAM-SHA-256.
           export PGHOST=localhost
           export PGPORT="$pg_tls_port"
           export PGUSER=pguser
@@ -314,7 +307,6 @@ jobs:
           grep -Fq '002_catalog.sql: applied (' "$tls_dir/status-after"
           ! grep -Fq 'applied (unknown)' "$tls_dir/status-after"
 
-          # 7. Exercise DATABASE_URL over TLS verify-full + SCRAM-SHA-256 and Unix domain socket.
           tls_url="postgresql://pguser:scram-secret-pw@localhost:${pg_tls_port}/pgtls?sslmode=verify-full&connect_timeout=10"
           unix_url="postgres://pguser@/pgtls?host=${tls_dir}/pgsock&connect_timeout=10"
           env -u PGHOST -u PGPORT -u PGUSER -u PGPASSWORD -u PGDATABASE -u PGSSLMODE DATABASE_URL="$tls_url" \
@@ -324,7 +316,6 @@ jobs:
             "$RUNNER_TEMP/typed-sql" migrate status postgres examples/migrations >"$tls_dir/url-unix-status"
           grep -Fq '001_books.sql: applied (' "$tls_dir/url-unix-status"
 
-          # 8. Run runtime (incl. Unix socket pool, prepared-statement cache, savepoints), migrations, and integration over TLS verify-full + SCRAM-SHA-256.
           TEST_PG_UNIX_URL="$unix_url" "$RUNNER_TEMP/runtime" "$pg_tls_port" pguser pgtls
           "$RUNNER_TEMP/migrations" "$pg_tls_port" pguser pgtls
           "$RUNNER_TEMP/integration" "$pg_tls_port" pguser pgtls

@@ -1,4 +1,3 @@
-# Build once, then run the binary with optional `COUNT ITERATIONS` (or no args for full v1.0.0 suite).
 import Base
 import ../checker.bend as C
 import ../model.bend as M

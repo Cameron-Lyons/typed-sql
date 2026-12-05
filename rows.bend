@@ -1,4 +1,4 @@
-# Pure row, cell, SQL value, parameter, and checked-decoding types shared by decode.bend and runtime.bend.
+# Pure row, cell, SQL value, parameter, and decoding types shared by decode.bend and runtime.bend.
 import Base
 import bend-kit-f64@0.1.4.0/f64.bend as Float
 
@@ -14,15 +14,15 @@ def Rows() -> Data:
 def Checked(-A: Data) -> Data:
   Result<&2, &2, String, A>
 
-# IEEE-754 binary64 floating-point value (two U32 limbs: hi, lo).
+# IEEE 754 binary64 floating-point value stored as two U32 limbs (hi and lo).
 def Real() -> Data:
   Float.F64
 
-# Binary byte sequence (each U32 is an octet in 0..255).
+# Binary byte sequence where each U32 is an octet in 0..255.
 type Blob is Data:
   Blob{bytes: List<&2, U32>}
 
-# Distinct ISO-8601 temporal newtypes so DATE, TIMESTAMP, TIMESTAMPTZ, and TEXT cannot mix.
+# Distinct ISO-8601 temporal wrapper types so DATE, TIMESTAMP, TIMESTAMPTZ, and TEXT cannot mix.
 type Date is Data:
   Date{iso: String}
 
@@ -32,15 +32,15 @@ type Timestamp is Data:
 type Timestamptz is Data:
   Timestamptz{iso: String}
 
-# Exact decimal string wrapper (validated decimal syntax, no float rounding).
+# Exact decimal string wrapper with validated decimal syntax and no float rounding.
 type Decimal is Data:
   Decimal{text: String}
 
-# Distinct JSON document wrapper (validated RFC 8259 JSON syntax).
+# JSON document wrapper with validated RFC 8259 syntax.
 type Json is Data:
   Json{text: String}
 
-# Typed parameter cells for SQLite (text/null/blob/real) and PostgreSQL (text/null).
+# Typed parameter cells for SQLite (text, null, blob, or real) and PostgreSQL (text or null).
 type Param is Data:
   NullParam{}
   TextParam{text: String}
@@ -51,7 +51,7 @@ type Param is Data:
 def Params() -> Data:
   List<&2, Param>
 
-# Expected column storage type for PostgreSQL OID validation and result width checking.
+# Expected column storage type for PostgreSQL OID validation and result width checks.
 type ColType is Data:
   ColInt{}
   ColText{}

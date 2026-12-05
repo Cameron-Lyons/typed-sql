@@ -1,6 +1,3 @@
-// Unix domain socket connect with deadline for PostgreSQL local connections.
-// Companion C implementation: effs/unix_connect.c
-
 function tsql_unix_deadline(ms) {
   const n = Number(ms);
   return n !== 0 ? performance.now() + n : 0;
@@ -15,6 +12,8 @@ function tsql_unix_timedout() {
 }
 
 function unix_connect(path, ms, k) {
+  const AF_UNIX = 1;
+  const SOCK_STREAM = 1;
   const sys = io_sys();
   const bytes = new TextEncoder().encode(path);
   const maxPath = sys.mac ? 104 : 108;
@@ -24,13 +23,13 @@ function unix_connect(path, ms, k) {
   const addr = new Uint8Array(sys.mac ? 106 : 110);
   if (sys.mac) {
     addr[0] = addr.length;
-    addr[1] = 1; // AF_UNIX
+    addr[1] = AF_UNIX;
   } else {
-    addr[0] = 1; // AF_UNIX
+    addr[0] = AF_UNIX;
     addr[1] = 0;
   }
   addr.set(bytes, 2);
-  const fd = sys.socket(1, 1, 0); // AF_UNIX, SOCK_STREAM
+  const fd = sys.socket(AF_UNIX, SOCK_STREAM, 0);
   if (fd < 0) {
     return io_fail(sys.errno());
   }

@@ -159,7 +159,7 @@ def block_star(closed: Bool, code: U32, acc: Tokens) -> Scan:
     case False{}: block_code(code, acc)
 
 # Carry one pending character in the state instead of matching nested source
-# strings against all modes. Every step consumes exactly one source character.
+# strings against all modes. Every step consumes one source character.
 def scan_step(state: Scan, +code: U32, c: Char) -> Scan:
   match state:
     case Normal{buf, acc}: normal_code(code, c, buf, acc)
@@ -241,8 +241,6 @@ def groups_go(ts: Tokens, +sep: String, state: Tokens & Groups) -> Groups:
 def chunks(ts: Tokens, sep: String) -> Groups:
   groups_go(ts, sep, (Nil{}, Nil{}))
 
-# Split only at the current nesting level, rejecting unmatched parentheses.
-# Literal tokens are opaque, so punctuation inside a string is never a delimiter.
 def balanced_go(ts: Tokens, +sep: String, depth: Nat, state: Tokens & Groups) -> M.Checked(Groups):
   match ts depth:
     case Nil{} 0n:
@@ -266,7 +264,6 @@ def balanced_go(ts: Tokens, +sep: String, depth: Nat, state: Tokens & Groups) ->
 def balanced_chunks(ts: Tokens, sep: String) -> M.Checked(Groups):
   balanced_go(ts, sep, 0n, (Nil{}, Nil{}))
 
-# Depth-0 single split, checking balanced parentheses up to the split point.
 def split_top_go(ts: Tokens, +sep: String, depth: Nat, acc: Tokens, found: Bool) -> M.Checked(Split):
   match ts depth found:
     case rest _ True{}: Done{Split{List.reverse(&2, String, acc), rest, True{}}}
@@ -283,7 +280,6 @@ def split_top_go(ts: Tokens, +sep: String, depth: Nat, acc: Tokens, found: Bool)
 def split_at_top(ts: Tokens, sep: String) -> M.Checked(Split):
   split_top_go(ts, sep, 0n, Nil{}, False{})
 
-# Consume tokens right after an opening "(" until its matching ")".
 def take_paren_go(ts: Tokens, depth: Nat, acc: Tokens) -> M.Checked(Split):
   match ts depth:
     case Nil{} _: Fail{"unclosed parenthesis"}
@@ -313,8 +309,6 @@ def split_any_go(ts: Tokens, +seps: Tokens, depth: Nat, acc: Tokens, found: Mayb
 
 def split_at_top_any(ts: Tokens, seps: Tokens) -> M.Checked(TopSplit):
   split_any_go(ts, seps, 0n, Nil{}, None{})
-
-# ---- Unquoting SQL string literals and recognizing typed numeric/hex literals ----
 
 def unquote_go(s: String, acc: String) -> Maybe<&2, String>:
   match s:
@@ -351,8 +345,6 @@ def hex_blob_literal(ts: Tokens) -> Maybe<&2, String>:
       Bool.pick(Maybe<&2, String>, String.eq(tag, "x"), hex_literal_body(unquote_string(raw)), None{})
     case _: None{}
 
-# Reassemble numeric literal token sequences like ["3", ".", "14"], ["1e", "-", "5"],
-# ["3", ".", "14e", "+", "2"], [".", "5"], etc.
 def is_exp_sign(+s: String) -> Bool:
   String.eq(s, "+") || String.eq(s, "-")
 

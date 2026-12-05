@@ -1,6 +1,3 @@
-// Unix domain socket connect with deadline for PostgreSQL local connections.
-// Companion JS implementation: effs/unix_connect.js
-
 #ifdef CID(unix_connect)
 #ifndef TSQL_UNIX_CONNECT
 #define TSQL_UNIX_CONNECT

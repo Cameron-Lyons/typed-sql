@@ -460,8 +460,6 @@ def exercise(db: R.Db) -> IO(Unit):
     q : R.Db <- exercise_views_phase(j, one, two, three, fixed)
     R.close(q)
 
-# ---- Concurrent lock contention tests (SQLite and PostgreSQL via IO.fork)
-
 def close_checked(r: R.Outcome<U32>) -> IO(M.Checked(U32)):
   match r:
     case R.Good{db, n}:
@@ -776,23 +774,19 @@ def down_status_one_applied(entries: Mig.Statuses) -> Bool:
 
 def exercise_down_steps(db: R.Db, +all_up: S.History, +downs: Mig.DownMap, +bad_downs: Mig.DownMap) -> IO(R.Db):
   do IO<R.Db>:
-    # Missing .down.sql for step 3 fails both dry-run and real down without modifying DB
     dr_miss : R.Outcome<S.DownHistory> <- Mig.down_dry_run(all_up, downs, 3, db)
     d1 : R.Db <- fails(S.DownHistory, dr_miss, "missing down migration file: 1_d1.down.sql")
     dn_miss : R.Outcome<U32> <- Mig.down(all_up, downs, 3, d1)
     d2 : R.Db <- fails(U32, dn_miss, "missing down migration file: 1_d1.down.sql")
     d3 : R.Db <- expect_count_sql(d2, "SELECT CAST(COUNT(*) AS TEXT) FROM down_items", "2", "failed missing down must keep rows")
-    # Dry-run 1 and 2 steps in reverse order without mutating DB
     dr1 : R.Outcome<S.DownHistory> <- Mig.down_dry_run(all_up, downs, 1, d3)
     d4 : R.Db <- expect_down_dry(dr1, down_plan_three, "down dry_run 1 must list 3_d3.down.sql")
     dr2 : R.Outcome<S.DownHistory> <- Mig.down_dry_run(all_up, downs, 2, d4)
     d5 : R.Db <- expect_down_dry(dr2, down_plan_three_two, "down dry_run 2 must list 3 then 2")
-    # Failing statement in multi-step down rolls back the entire down batch atomically
     dn_fail : R.Outcome<U32> <- Mig.down(all_up, bad_downs, 2, d5)
     d6 : R.Db <- fails(U32, dn_fail, "2_d2.down.sql")
     d7 : R.Db <- expect_count_sql(d6, "SELECT CAST(COUNT(*) AS TEXT) FROM down_items", "2", "atomic rollback of failed down batch")
     d8 : R.Db <- expect_count_sql(d7, "SELECT CAST(COUNT(*) AS TEXT) FROM _bend_migrations", "3", "journal unchanged after failed down batch")
-    # Roll back 1 step -> status -> re-apply -> roll back 2 steps -> status -> re-apply
     dn1 : R.Outcome<U32> <- Mig.down(all_up, downs, 1, d8)
     d9 : R.Db <- counts(dn1, 1)
     d10 : R.Db <- expect_count_sql(d9, "SELECT CAST(COUNT(*) AS TEXT) FROM down_items", "1", "down 1 removes row from step 3")
@@ -820,7 +814,6 @@ def exercise_down(db: R.Db) -> IO(Unit):
     +all_up : S.History = [m1, m2, m3]
     +downs : Mig.DownMap = Mig.down_map_from_list([dm2, dm3])
     +bad_downs : Mig.DownMap = Mig.down_map_from_list([dm2_bad, dm3])
-    # Fresh DB: 0 rolled back without creating _bend_migrations; steps=0 rejected
     z_step : R.Outcome<U32> <- Mig.down(all_up, downs, 0, db)
     d0 : R.Db <- fails(U32, z_step, "at least 1")
     dr0 : R.Outcome<S.DownHistory> <- Mig.down_dry_run(all_up, downs, 1, d0)

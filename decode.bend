@@ -74,8 +74,8 @@ def real_neg(a: F64) -> F64:
 def write_int(value: I64) -> String:
   Int.I64.show(value)
 
-# Reuse the text codec: Bend 2.0.40's native backend exceeds its arity limit
-# when specializing the dependency's bit-level I64.is_neg implementation.
+# Reuse the text codec. Bend 2.0.40's native backend exceeds its arity limit
+# when specializing bend-kit-int's bit-level I64.is_neg implementation.
 def is_nonnegative_str(s: String) -> Bool:
   match s:
     case SCon{Chr{45}, _}: False{}
@@ -216,8 +216,6 @@ def read_blob(text: String) -> Checked(Blob):
   match text:
     case SCon{Chr{92}, SCon{Chr{120}, rest}}: read_blob_hex(rest, Done{Nil{}})
     case _: Fail{"expected hex-encoded BLOB/BYTEA starting with \\x"}
-
-# ---- ISO-8601 DATE / TIMESTAMP / TIMESTAMPTZ validation ----
 
 def digit_u32(+c: Char) -> U32:
   +code = Char.to_u32(c)
@@ -375,8 +373,6 @@ def read_timestamptz(text: String) -> Checked(Timestamptz):
   +t = text
   read_timestamptz_split(parse_datetime_prefix(t), t)
 
-# ---- Exact Decimal validation (no float rounding) ----
-
 type DecMode is Data:
   DecStart{}
   DecInt{}
@@ -443,8 +439,6 @@ def read_decimal_ok(ok: Bool, text: String) -> Checked(Decimal):
 def read_decimal(text: String) -> Checked(Decimal):
   +t = text
   read_decimal_ok(valid_decimal_str(t), t)
-
-# ---- Strict single-pass RFC 8259 JSON validator ----
 
 type JsonFrame is Data:
   JObj{}
@@ -690,8 +684,6 @@ def read_json(text: String) -> Checked(Json):
   +t = text
   read_json_ok(json_scan(t, JsonState{JVal{}, Nil{}}), t)
 
-# ---- Typed parameter encoders for generated queries ----
-
 def param_opt(-A: Data, f: A -> R.Param, value: Maybe<&2, A>) -> R.Param:
   match value:
     case None{}: R.NullParam{}
@@ -768,8 +760,6 @@ def param_json(value: Json) -> R.Param:
 def param_json_opt(value: Maybe<&2, Json>) -> R.Param:
   param_opt(Json, param_json, value)
 
-# ---- Row decoding combinators ----
-
 def named(-A: Data, name: String, result: Checked(A)) -> Checked(A):
   match result:
     case Fail{err}: Fail{name ++ ": " ++ err}
@@ -795,7 +785,7 @@ def prepend(-A: Data, result: Checked(A), acc: List<&2, A>) -> Checked(List<&2, 
     case Fail{err}: Fail{err}
     case Done{x}: Done{x <> acc}
 
-# Tail recursion also keeps large result sets off the JavaScript call stack.
+# Tail recursion keeps large result sets off the JavaScript call stack.
 def read_rows_into(~A: Data, ~read_row: R.Row -> Checked(A), rows: R.Rows, result: Checked(List<&2, A>)) -> Checked(List<&2, A>):
   match rows result:
     case _ Fail{err}: Fail{err}

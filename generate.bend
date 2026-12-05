@@ -56,8 +56,6 @@ def push_sep(sep: Bool, delim: String, acc: String) -> String:
     case True{}: M.push(delim, acc)
     case False{}: acc
 
-# The checker accepts ASCII identifiers. The prefixes also let SQL names like
-# "type" appear in the generated Bend module.
 def push_declarations_rest(fields: M.Fields, +prefix: String, acc: String) -> String:
   match fields:
     case Nil{}: acc

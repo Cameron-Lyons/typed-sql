@@ -106,8 +106,8 @@ def journal_state_of(+rows: R.Rows) -> JournalState:
     case Con{_, _}:
       Bool.pick(JournalState, has_column(rows, "applied_at"), JournalCurrent{}, JournalLegacy{})
 
-# Read-only catalog check that resolves _bend_migrations via the active search path
-# without creating or mutating any table or aborting a PostgreSQL transaction.
+# Resolve _bend_migrations via the active search path without creating or
+# modifying a table or aborting a PostgreSQL transaction.
 def inspect_journal() -> R.Action(JournalState):
   do R.Action<JournalState>:
     rows : R.Rows <- R.query(
@@ -116,9 +116,9 @@ def inspect_journal() -> R.Action(JournalState):
       Nil{}, 1)
     return journal_state_of(rows)
 
-# Fresh databases get NOT NULL DEFAULT CURRENT_TIMESTAMP; legacy v0.1.0 tables
-# are upgraded in-place with a nullable applied_at column (SQLite rejects
-# non-constant defaults in ALTER TABLE ADD COLUMN).
+# Fresh databases create applied_at with NOT NULL DEFAULT CURRENT_TIMESTAMP.
+# Legacy v0.1.0 tables add a nullable applied_at column in place because SQLite
+# rejects non-constant defaults in ALTER TABLE ADD COLUMN.
 def ensure_journal(state: JournalState) -> R.Action(Unit):
   match state:
     case JournalMissing{}:
@@ -138,8 +138,6 @@ def read_journal_rows(state: JournalState) -> R.Action(R.Rows):
       +sql : String = "SELECT CAST(version AS TEXT), name, source, CAST(applied_at AS TEXT) FROM _bend_migrations ORDER BY version"
       R.query(sql, sql, Nil{}, 4)
 
-# Compare complete sources, including comments, so a changed migration cannot
-# pass because of a checksum collision. Applied history must be a local prefix.
 def pending(rows: R.Rows, xs: S.History) -> M.Checked(S.History):
   match rows xs:
     case Nil{} ms: Done{ms}
@@ -154,8 +152,6 @@ def pending(rows: R.Rows, xs: S.History) -> M.Checked(S.History):
         pending(rs, rest)
     case _ _: Fail{"invalid row in _bend_migrations"}
 
-# Validate applied journal rows against the local history and return the applied
-# migrations in reverse order (most recently applied first) for rollback.
 def applied_prefix_go(rows: R.Rows, xs: S.History, acc: S.History) -> M.Checked(S.History):
   match rows xs:
     case Nil{} _: Done{acc}
@@ -240,8 +236,8 @@ def apply_locked(xs: S.History) -> R.Action(U32):
     count : U32 <- apply_each(todo, 0)
     return count
 
-# Begin outside the rollback handler: a failed BEGIN never gives us ownership
-# of a transaction. BEGIN IMMEDIATE also serializes competing SQLite writers.
+# Start the transaction outside the rollback handler because a failed BEGIN does
+# not grant transaction ownership. BEGIN IMMEDIATE also serializes competing SQLite writers.
 def transaction(xs: S.History) -> R.Action(U32):
   db => R.transact(U32, R.begin_migration, apply_locked(xs), db)
 

@@ -97,8 +97,8 @@ def admit(sql: String, acc: Strings) -> M.Checked(Strings):
 def finish_stmt(buf: String, acc: Strings) -> M.Checked(Strings):
   admit(skip_trivia(String.reverse(String.trim_start(buf))), acc)
 
-# Split one character per step. Pending delimiters stay in the state, avoiding
-# the compiler expansion from matching deep source strings against every mode.
+# Split one character per step. Pending delimiters stay in the state so Bend
+# does not expand deep source-string matches against every mode.
 type ScanMode is Data:
   SqlPlain{}
   Prefix{code: U32}
@@ -124,17 +124,17 @@ def finish_semicolon(res: M.Checked(Strings)) -> SplitScan:
 
 def plain_code(code: U32, c: Char, buf: String, acc: Strings) -> SplitScan:
   match code:
-    case 45: keep(Prefix{45}, c, buf, acc) # '-'
-    case 47: keep(Prefix{47}, c, buf, acc) # '/'
-    case 58: keep(Prefix{58}, c, buf, acc) # ':'
-    case 39: keep(Quoted{39}, c, buf, acc) # '\''
-    case 34: keep(Quoted{34}, c, buf, acc) # '"'
-    case 59: finish_semicolon(finish_stmt(buf, acc)) # ';'
-    case 63: SplitErr{"parameters are unsupported in migrations"} # '?'
-    case 64: SplitErr{"parameters are unsupported in migrations"} # '@'
-    case 36: SplitErr{"dollar quoting and parameters are unsupported in migrations"} # '$'
-    case 91: SplitErr{"use double quotes for migration identifiers"} # '['
-    case 96: SplitErr{"use double quotes for migration identifiers"} # '`'
+    case 45: keep(Prefix{45}, c, buf, acc)
+    case 47: keep(Prefix{47}, c, buf, acc)
+    case 58: keep(Prefix{58}, c, buf, acc)
+    case 39: keep(Quoted{39}, c, buf, acc)
+    case 34: keep(Quoted{34}, c, buf, acc)
+    case 59: finish_semicolon(finish_stmt(buf, acc))
+    case 63: SplitErr{"parameters are unsupported in migrations"}
+    case 64: SplitErr{"parameters are unsupported in migrations"}
+    case 36: SplitErr{"dollar quoting and parameters are unsupported in migrations"}
+    case 91: SplitErr{"use double quotes for migration identifiers"}
+    case 96: SplitErr{"use double quotes for migration identifiers"}
     case _: keep(SqlPlain{}, c, buf, acc)
 
 def plain_char(+c: Char, buf: String, acc: Strings) -> SplitScan:
@@ -184,8 +184,8 @@ def line_cr(newline: Bool, c: Char, buf: String, acc: Strings) -> SplitScan:
 
 def block_code(code: U32, c: Char, buf: String, acc: Strings) -> SplitScan:
   match code:
-    case 42: keep(SqlBlockStar{}, c, buf, acc) # '*'
-    case 47: keep(SqlBlockSlash{}, c, buf, acc) # '/'
+    case 42: keep(SqlBlockStar{}, c, buf, acc)
+    case 47: keep(SqlBlockSlash{}, c, buf, acc)
     case _: keep(SqlBlock{}, c, buf, acc)
 
 def block_slash(nested: Bool, +c: Char, buf: String, acc: Strings) -> SplitScan:
