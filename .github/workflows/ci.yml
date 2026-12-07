@@ -20,19 +20,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Bend 2.0.40
-        working-directory: ${{ runner.temp }}
-        run: |
-          archive=bend-2.0.40-linux-x64.tar.gz
-          curl -fsSL --retry 3 -o "$archive" "https://github.com/bendlang/bend/releases/download/v2.0.40/$archive"
-          echo "c9ff8d67bd903fb6ad9a26b43d8a62c01021de82a44d55ce4a3dcd4732113d6b  $archive" | sha256sum --check --strict
-          mkdir -p "$HOME/.bend"
-          tar -xzf "$archive" -C "$HOME/.bend" --strip-components=1
-          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+      - name: Check Bend pins stay single-sourced
+        run: sh scripts/ci/check-bend-pins.sh
 
-      # Bend 2.0.40 uses 8.5 to 9.3 GiB of RAM when emitting main.bend and the
-      # checker suites (checker, query_features, fuzz) to C, which exceeds the
-      # 7 GiB limit on macos-15 runners. Emit portable C11 once on Linux and
+      - name: Install Bend
+        run: sh scripts/ci/install-bend.sh
+
+      # The pinned Bend release uses 8.5 to 9.3 GiB of RAM when emitting main.bend
+      # and the checker suites (checker, query_features, fuzz) to C, which exceeds
+      # the 7 GiB limit on macos-15 runners. Emit portable C11 once on Linux and
       # compile it natively on each target OS.
       - name: Emit portable C for CLI and checker suites
         run: |
@@ -76,15 +72,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Bend 2.0.40
-        working-directory: ${{ runner.temp }}
-        run: |
-          archive=bend-2.0.40-linux-x64.tar.gz
-          curl -fsSL --retry 3 -o "$archive" "https://github.com/bendlang/bend/releases/download/v2.0.40/$archive"
-          echo "c9ff8d67bd903fb6ad9a26b43d8a62c01021de82a44d55ce4a3dcd4732113d6b  $archive" | sha256sum --check --strict
-          mkdir -p "$HOME/.bend"
-          tar -xzf "$archive" -C "$HOME/.bend" --strip-components=1
-          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+      - name: Install Bend
+        run: sh scripts/ci/install-bend.sh
 
       - name: Check pure modules
         run: |
@@ -111,7 +100,8 @@ jobs:
       - name: Build CLI and verify generated modules
         run: |
           "$CC" -std=c11 -O3 "$RUNNER_TEMP/portable-c/typed-sql.c" -lpthread -lm -o "$RUNNER_TEMP/typed-sql"
-          test "$("$RUNNER_TEMP/typed-sql" --version)" = "typed-sql 1.0.0"
+          expected_version=$(sh scripts/ci/cli-version.sh)
+          test "$("$RUNNER_TEMP/typed-sql" --version)" = "$expected_version"
           "$RUNNER_TEMP/typed-sql" generate --check examples/migrations/001_books.sql examples/queries examples/queries.bend .
           "$RUNNER_TEMP/typed-sql" generate --check examples/migrations examples/queries examples/queries.bend .
           "$RUNNER_TEMP/typed-sql" generate --check tests/fixtures/schema.sql tests/fixtures/queries tests/fixtures/generated.bend .
@@ -336,15 +326,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Bend 2.0.40
-        working-directory: ${{ runner.temp }}
-        run: |
-          archive=bend-2.0.40-darwin-arm64.tar.gz
-          curl -fsSL --retry 3 -o "$archive" "https://github.com/bendlang/bend/releases/download/v2.0.40/$archive"
-          echo "b2be003b041eb6cfc65326be18f79eb2e0bae2189be79a18c507e661b4b6900b  $archive" | shasum -a 256 -c -
-          mkdir -p "$HOME/.bend"
-          tar -xzf "$archive" -C "$HOME/.bend" --strip-components=1
-          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+      - name: Install Bend
+        run: sh scripts/ci/install-bend.sh
 
       - name: Check pure modules
         run: |
@@ -375,7 +358,8 @@ jobs:
       - name: Build CLI and verify generated modules
         run: |
           "$CC" -std=c11 -O3 "$RUNNER_TEMP/portable-c/typed-sql.c" -lpthread -lm -o "$RUNNER_TEMP/typed-sql"
-          test "$("$RUNNER_TEMP/typed-sql" --version)" = "typed-sql 1.0.0"
+          expected_version=$(sh scripts/ci/cli-version.sh)
+          test "$("$RUNNER_TEMP/typed-sql" --version)" = "$expected_version"
           "$RUNNER_TEMP/typed-sql" generate --check examples/migrations/001_books.sql examples/queries examples/queries.bend .
           "$RUNNER_TEMP/typed-sql" generate --check examples/migrations examples/queries examples/queries.bend .
           "$RUNNER_TEMP/typed-sql" generate --check tests/fixtures/schema.sql tests/fixtures/queries tests/fixtures/generated.bend .
