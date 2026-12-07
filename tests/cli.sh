@@ -87,8 +87,9 @@ expect_usage migrate down sqlite catalog.db migrations --unknown
 
 typed-sql check "$schema" queries
 typed-sql check migrations queries
-test "$(typed-sql --version)" = 'typed-sql 1.0.0'
-test "$(typed-sql -V)" = 'typed-sql 1.0.0'
+expected_version=$(sh "$root/scripts/ci/cli-version.sh")
+test "$(typed-sql --version)" = "$expected_version"
+test "$(typed-sql -V)" = "$expected_version"
 typed-sql --help >"$tmp/help"
 grep -Fq 'generate [--check]' "$tmp/help"
 grep -Fq -- '--package' "$tmp/help"
