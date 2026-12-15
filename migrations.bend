@@ -138,33 +138,34 @@ def read_journal_rows(state: JournalState) -> R.Action(R.Rows):
       +sql : String = "SELECT CAST(version AS TEXT), name, source, CAST(applied_at AS TEXT) FROM _bend_migrations ORDER BY version"
       R.query(sql, sql, Nil{}, 4)
 
+def check_history_row(v: String, +n: String, src: String, applied_at: Maybe<&2, String>, version: U32, +name: String, source: String) -> M.Checked(Maybe<&2, String>):
+  do M.Checked<Maybe<&2, String>>:
+    M.require(String.eq(v, U32.show(version)) && String.eq(n, name) && String.eq(src, source), "migration history differs at " ++ name ++ " (database has " ++ n ++ ")")
+    return applied_at
+
+def match_history_row(row: R.Row, version: U32, name: String, source: String) -> M.Checked(Maybe<&2, String>):
+  match row:
+    case [Some{v}, Some{n}, Some{src}]: check_history_row(v, n, src, None{}, version, name, source)
+    case [Some{v}, Some{n}, Some{src}, applied_at]: check_history_row(v, n, src, applied_at, version, name, source)
+    case _: Fail{"invalid row in _bend_migrations"}
+
 def pending(rows: R.Rows, xs: S.History) -> M.Checked(S.History):
   match rows xs:
     case Nil{} ms: Done{ms}
-    case row <> rs Nil{}: Fail{"database has migrations missing from the local directory"}
-    case [Some{v}, Some{+n}, Some{src}] <> rs S.Migration{version, +name, source, _} <> rest:
+    case _ <> _ Nil{}: Fail{"database has migrations missing from the local directory"}
+    case row <> rs S.Migration{version, name, source, _} <> rest:
       do M.Checked<S.History>:
-        M.require(String.eq(v, U32.show(version)) && String.eq(n, name) && String.eq(src, source), "migration history differs at " ++ name ++ " (database has " ++ n ++ ")")
+        _ : Maybe<&2, String> <- match_history_row(row, version, name, source)
         pending(rs, rest)
-    case [Some{v}, Some{+n}, Some{src}, _] <> rs S.Migration{version, +name, source, _} <> rest:
-      do M.Checked<S.History>:
-        M.require(String.eq(v, U32.show(version)) && String.eq(n, name) && String.eq(src, source), "migration history differs at " ++ name ++ " (database has " ++ n ++ ")")
-        pending(rs, rest)
-    case _ _: Fail{"invalid row in _bend_migrations"}
 
 def applied_prefix_go(rows: R.Rows, xs: S.History, acc: S.History) -> M.Checked(S.History):
   match rows xs:
     case Nil{} _: Done{acc}
     case _ <> _ Nil{}: Fail{"database has migrations missing from the local directory"}
-    case [Some{v}, Some{+n}, Some{src}] <> rs S.Migration{+version, +name, +source, stmts} <> rest:
+    case row <> rs S.Migration{+version, +name, +source, stmts} <> rest:
       do M.Checked<S.History>:
-        M.require(String.eq(v, U32.show(version)) && String.eq(n, name) && String.eq(src, source), "migration history differs at " ++ name ++ " (database has " ++ n ++ ")")
+        _ : Maybe<&2, String> <- match_history_row(row, version, name, source)
         applied_prefix_go(rs, rest, S.Migration{version, name, source, stmts} <> acc)
-    case [Some{v}, Some{+n}, Some{src}, _] <> rs S.Migration{+version, +name, +source, stmts} <> rest:
-      do M.Checked<S.History>:
-        M.require(String.eq(v, U32.show(version)) && String.eq(n, name) && String.eq(src, source), "migration history differs at " ++ name ++ " (database has " ++ n ++ ")")
-        applied_prefix_go(rs, rest, S.Migration{version, name, source, stmts} <> acc)
-    case _ _: Fail{"invalid row in _bend_migrations"}
 
 def applied_prefix(rows: R.Rows, xs: S.History) -> M.Checked(S.History):
   applied_prefix_go(rows, xs, Nil{})
@@ -202,16 +203,11 @@ def pending_statuses_go(xs: S.History, acc: Statuses) -> Statuses:
 def classify_go(rows: R.Rows, xs: S.History, acc: Statuses) -> M.Checked(Statuses):
   match rows xs:
     case Nil{} ms: Done{pending_statuses_go(ms, acc)}
-    case row <> rs Nil{}: Fail{"database has migrations missing from the local directory"}
-    case [Some{v}, Some{+n}, Some{src}, applied_at] <> rs S.Migration{+version, +name, source, _} <> rest:
+    case _ <> _ Nil{}: Fail{"database has migrations missing from the local directory"}
+    case row <> rs S.Migration{+version, +name, source, _} <> rest:
       do M.Checked<Statuses>:
-        M.require(String.eq(v, U32.show(version)) && String.eq(n, name) && String.eq(src, source), "migration history differs at " ++ name ++ " (database has " ++ n ++ ")")
+        applied_at : Maybe<&2, String> <- match_history_row(row, version, name, source)
         classify_go(rs, rest, StatusEntry{version, name, Applied{applied_at}} <> acc)
-    case [Some{v}, Some{+n}, Some{src}] <> rs S.Migration{+version, +name, source, _} <> rest:
-      do M.Checked<Statuses>:
-        M.require(String.eq(v, U32.show(version)) && String.eq(n, name) && String.eq(src, source), "migration history differs at " ++ name ++ " (database has " ++ n ++ ")")
-        classify_go(rs, rest, StatusEntry{version, name, Applied{None{}}} <> acc)
-    case _ _: Fail{"invalid row in _bend_migrations"}
 
 def classify(rows: R.Rows, xs: S.History) -> M.Checked(Statuses):
   classify_go(rows, xs, Nil{})

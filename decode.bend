@@ -334,21 +334,16 @@ def read_timestamp(text: String) -> Checked(Timestamp):
   +t = text
   read_timestamp_split(parse_datetime_prefix(t), t)
 
-def valid_tz_hms(hh: Maybe<&2, U32>, mm: Maybe<&2, U32>, ss: Maybe<&2, U32>) -> Bool:
-  match hh mm ss:
-    case Some{h} Some{m} Some{s}: U32.is_le(h, 23) && U32.is_le(m, 59) && U32.is_le(s, 59)
-    case _ _ _: False{}
-
 def valid_tz_offset(s: String) -> Bool:
   match s:
     case SCon{h1, SCon{h2, SNil{}}}:
-      valid_tz_hms(parse_2digits(h1, h2), Some{0}, Some{0})
+      valid_hms_parts(parse_2digits(h1, h2), Some{0}, Some{0})
     case SCon{h1, SCon{h2, SCon{':', SCon{m1, SCon{m2, SNil{}}}}}}:
-      valid_tz_hms(parse_2digits(h1, h2), parse_2digits(m1, m2), Some{0})
+      valid_hms_parts(parse_2digits(h1, h2), parse_2digits(m1, m2), Some{0})
     case SCon{h1, SCon{h2, SCon{m1, SCon{m2, SNil{}}}}}:
-      valid_tz_hms(parse_2digits(h1, h2), parse_2digits(m1, m2), Some{0})
+      valid_hms_parts(parse_2digits(h1, h2), parse_2digits(m1, m2), Some{0})
     case SCon{h1, SCon{h2, SCon{':', SCon{m1, SCon{m2, SCon{':', SCon{s1, SCon{s2, SNil{}}}}}}}}}:
-      valid_tz_hms(parse_2digits(h1, h2), parse_2digits(m1, m2), parse_2digits(s1, s2))
+      valid_hms_parts(parse_2digits(h1, h2), parse_2digits(m1, m2), parse_2digits(s1, s2))
     case _: False{}
 
 def valid_tz_suffix(s: String) -> Bool:

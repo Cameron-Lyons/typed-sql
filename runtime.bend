@@ -279,12 +279,6 @@ type Output is Data:
   ReadTyped{types: ColTypes}
   Discard{}
 
-def output_width(output: Output) -> Nat:
-  match output:
-    case Read{width}: width
-    case ReadTyped{types}: List.length(&2, ColType, types)
-    case Discard{}: 0n
-
 # The first row provides the result shape. With no rows, the SQLite driver has
 # no column metadata to inspect. Width zero skips column-count verification.
 def check_width_count(ready: Bool, width: Nat, stmt: U32) -> SqlIO(Unit):
@@ -592,10 +586,6 @@ def pg_cached_failed(stale: Bool, idle: Bool, err: Pg.Err, conn: Pg.Conn, cache:
       IO.pure(Outcome<Rows>, Bad{Postgres{conn, pg_evict_cache(cache, pg_sql), sp}, pg_message(err)})
     case False{} _:
       IO.pure(Outcome<Rows>, Bad{Postgres{conn, cache, sp}, pg_message(err)})
-
-def pg_conn_idle(conn: Pg.Conn) -> Pg.Conn & Bool:
-  Pg.Conn{tls, sock, rd, key, ms, +status} = conn
-  (Pg.Conn{tls, sock, rd, key, ms, status}, U32.is_eq(status, 73))
 
 def pg_cached_err_check(err: Pg.Err, conn: Pg.Conn, cache: PgCache, sp: U32, pg_sql: String, raw_params: Params, output: Output) -> IO(Outcome<Rows>):
   Pg.Err{+code, message} = err
@@ -909,7 +899,7 @@ def unix_connect(path: String, ms: U32) -> IO(Result<&1, &1, U32 & String, Socke
   import "./effs/unix_connect.c"
   import "./effs/unix_connect.js"
 
-def configured(r: Outcome<Rows>) -> IO(Result<&1, &1, String, Db>):
+def configured(-A: Data, r: Outcome<A>) -> IO(Result<&1, &1, String, Db>):
   match r:
     case Good{db, _}: IO.pure(Result<&1, &1, String, Db>, Done{db})
     case Bad{db, error}:
@@ -923,7 +913,7 @@ def pg_bytea_configured(r: Outcome<Rows>) -> IO(Result<&1, &1, String, Db>):
     case Good{db, _}:
       do IO<Result<&1, &1, String, Db>>:
         r2 : Outcome<Rows> <- run(db, "", "SET bytea_output TO 'hex'", Nil{}, 0)
-        configured(r2)
+        configured(Rows, r2)
     case Bad{db, error}:
       do IO<Result<&1, &1, String, Db>>:
         close(db)
@@ -1009,21 +999,12 @@ def sqlite_opened(r: Result<&1, &1, U32 & String, U32>) -> IO(Result<&1, &1, Str
     case Done{db}:
       do IO<Result<&1, &1, String, Db>>:
         r : Outcome<Rows> <- run(SQLite{db, 0}, "PRAGMA foreign_keys = ON", "", Nil{}, 0)
-        configured(r)
+        configured(Rows, r)
 
 def open_sqlite(path: String) -> IO(Result<&1, &1, String, Db>):
   do IO<Result<&1, &1, String, Db>>:
     r : Result<&1, &1, U32 & String, U32> <- S.db.open(path)
     sqlite_opened(r)
-
-def configured_unit(r: Outcome<Unit>) -> IO(Result<&1, &1, String, Db>):
-  match r:
-    case Good{db, _}: IO.pure(Result<&1, &1, String, Db>, Done{db})
-    case Bad{db, error}:
-      do IO<Result<&1, &1, String, Db>>:
-        close(db)
-        return Fail{error}
-    case Disconnected{error}: IO.pure(Result<&1, &1, String, Db>, Fail{error})
 
 def apply_busy_timeout(valid: Bool, id: U32, sp: U32, ms: U32) -> IO(Outcome<Unit>):
   match valid:
@@ -1042,7 +1023,7 @@ def sqlite_with_timeout(r: Result<&1, &1, String, Db>, ms: U32) -> IO(Result<&1,
     case Done{db}:
       do IO<Result<&1, &1, String, Db>>:
         configured_ms : Outcome<Unit> <- sqlite_busy_timeout(db, ms)
-        configured_unit(configured_ms)
+        configured(Unit, configured_ms)
 
 def open_sqlite_with_timeout(path: String, busy_timeout_ms: U32) -> IO(Result<&1, &1, String, Db>):
   do IO<Result<&1, &1, String, Db>>:

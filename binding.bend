@@ -87,14 +87,6 @@ def finish_parameters(state: Parameters) -> M.Checked(FinalParams):
 def finalize_plan_params(uses: M.Fields) -> M.Checked(FinalParams):
   finish_parameters(collect_parameters(List.reverse(&2, M.Field, uses), Parameters{MTip{}, Nil{}, False{}, False{}}))
 
-def unpack_final_fields(r: M.Checked(FinalParams)) -> M.Checked(M.Fields):
-  match r:
-    case Fail{msg}: Fail{msg}
-    case Done{FinalParams{fs, _}}: Done{fs}
-
-def finalize_parameters(uses: M.Fields) -> M.Checked(M.Fields):
-  unpack_final_fields(finalize_plan_params(uses))
-
 type Source is Data:
   Source{alias: String, fields: M.Fields, computed: L.Tokens}
 
@@ -216,25 +208,15 @@ def valid_param_use(ok: Bool, +param: String, kind: M.SqlType, null: Bool, param
     case True{}: Done{add_use(params, param, kind, null)}
     case False{}: Fail{"invalid parameter name: " ++ param}
 
-def checked_ok(-A: Data, r: D.Checked(A)) -> Bool:
-  match r:
-    case Done{_}: True{}
-    case Fail{_}: False{}
-
-def str_checked_ok(-A: Data, parse: String -> D.Checked(A), raw: Maybe<&2, String>) -> Bool:
-  match raw:
-    case Some{s}: checked_ok(A, parse(s))
-    case None{}: False{}
-
 def numeric_ok_dual(m: Maybe<&2, String>, is_real: Bool, name: String) -> M.Checked(DualTokens):
   match m is_real:
     case Some{+s} True{}:
       do M.Checked<DualTokens>:
-        M.require(checked_ok(D.F64, D.read_real(s)), "invalid floating-point literal for " ++ name)
+        M.require(S.checked_ok(D.F64, D.read_real(s)), "invalid floating-point literal for " ++ name)
         return DualTokens{[s], [s]}
     case Some{+s} False{}:
       do M.Checked<DualTokens>:
-        M.require(checked_ok(D.Decimal, D.read_decimal(s)), "invalid decimal literal for " ++ name)
+        M.require(S.checked_ok(D.Decimal, D.read_decimal(s)), "invalid decimal literal for " ++ name)
         return DualTokens{[s], [s]}
     case None{} _: Fail{"expected a numeric literal or :parameter for " ++ name}
 
@@ -279,7 +261,7 @@ def checked_str_lit_dual(-A: Data, parse: String -> D.Checked(A), tokens: L.Toke
   match tokens:
     case [+raw]:
       do M.Checked<DualTokens>:
-        M.require(str_checked_ok(A, parse, L.unquote_string(raw)), "expected a valid " ++ label ++ " literal or :parameter for " ++ name)
+        M.require(S.str_checked_ok(A, parse, L.unquote_string(raw)), "expected a valid " ++ label ++ " literal or :parameter for " ++ name)
         return DualTokens{[raw], [raw]}
     case _: Fail{"expected a valid " ++ label ++ " literal or :parameter for " ++ name}
 
@@ -339,14 +321,6 @@ def value_dual(tokens: L.Tokens, field: M.Field, params: M.Fields) -> M.Checked(
     case [raw]: value_dual_single(raw, field, params)
     case h <> t: value_dual_lit(h <> t, field, params)
     case Nil{}: Fail{"expected one literal or :parameter"}
-
-def unpack_val_params(r: M.Checked(ValueResult)) -> M.Checked(M.Fields):
-  match r:
-    case Fail{msg}: Fail{msg}
-    case Done{ValueResult{ps, _, _}}: Done{ps}
-
-def value(tokens: L.Tokens, field: M.Field, params: M.Fields) -> M.Checked(M.Fields):
-  unpack_val_params(value_dual(tokens, field, params))
 
 def is_agg_name(+word: String) -> Bool:
   String.eq(word, "count") || String.eq(word, "sum") || String.eq(word, "avg") ||
@@ -456,38 +430,15 @@ def starts_subquery(ts: L.Tokens) -> Bool:
     case "with" <> _: True{}
     case _: False{}
 
-def starts_digit(s: String) -> Bool:
-  match s:
-    case SCon{c, _}: Char.is_digit(c)
-    case SNil{}: False{}
-
-def take_exp_tail(+head: L.Tokens, prev: String, ts: L.Tokens) -> L.Split:
-  match ts:
-    case +sign <> +exp <> +rest:
-      take = L.ends_with_e(prev) && L.is_exp_sign(sign) && L.digits(exp)
-      Bool.pick(L.Split, take,
-        L.Split{List.append(&2, String, head, [sign, exp]), rest, True{}},
-        L.Split{head, sign <> exp <> rest, True{}})
-    case other: L.Split{head, other, True{}}
-
-def take_dot_tail(+num: String, ts: L.Tokens) -> L.Split:
-  match ts:
-    case "." <> +frac <> +rest:
-      Bool.pick(L.Split, starts_digit(frac),
-        take_exp_tail([num, ".", frac], frac, rest),
-        L.Split{[num, "."], frac <> rest, True{}})
-    case "." <> Nil{}: L.Split{[num, "."], Nil{}, True{}}
-    case other: take_exp_tail([num], num, other)
-
 def take_unsigned_num(ts: L.Tokens) -> L.Split:
   match ts:
     case "." <> +frac <> +rest:
-      Bool.pick(L.Split, starts_digit(frac),
-        take_exp_tail([".", frac], frac, rest),
+      Bool.pick(L.Split, S.starts_digit(frac),
+        S.default_exp_tail([".", frac], frac, rest),
         L.Split{Nil{}, "." <> frac <> rest, False{}})
     case +num <> +rest:
-      Bool.pick(L.Split, starts_digit(num),
-        take_dot_tail(num, rest),
+      Bool.pick(L.Split, S.starts_digit(num),
+        S.default_dot_tail(num, rest),
         L.Split{Nil{}, num <> rest, False{}})
     case Nil{}: L.Split{Nil{}, Nil{}, False{}}
 
@@ -1015,15 +966,3 @@ def finish_render_pair(sq_res: DualSlots & String, pg_ts: L.Tokens) -> SqlPair:
 
 def render_dual(sq_ts: L.Tokens, pg_ts: L.Tokens, params: M.Fields) -> SqlPair:
   finish_render_pair(render_sq_first(sq_ts, index_dual_slots(params, 1, MTip{})), pg_ts)
-
-def sql_both(+ts: L.Tokens, params: M.Fields, repeated: Bool) -> SqlPair:
-  render_dual(ts, ts, params)
-
-def pick_sql(pair: SqlPair, sqlite: Bool) -> String:
-  SqlPair{sq, pg} = pair
-  match sqlite:
-    case True{}: sq
-    case False{}: pg
-
-def sql(ts: L.Tokens, params: M.Fields, sqlite: Bool) -> String:
-  pick_sql(sql_both(ts, params, True{}), sqlite)
