@@ -166,102 +166,49 @@ def print_statuses(entries: Mig.Statuses) -> IO(Unit):
         print_status_entry(entry)
         print_statuses(rest)
 
-def print_pending_names(xs: S.History) -> IO(Unit):
-  match xs:
+def print_indented(names: F.Strings) -> IO(Unit):
+  match names:
     case Nil{}: IO.pure(Unit, Unit{})
-    case S.Migration{_, name, _, _} <> rest:
+    case name <> rest:
       do IO<Unit>:
         IO.print("  " ++ name)
-        print_pending_names(rest)
+        print_indented(rest)
+
+def print_dry_list(names: F.Strings, singular: String, plural: String) -> IO(Unit):
+  match names:
+    case Nil{}: IO.print("Dry run: 0 " ++ plural ++ ".")
+    case [name]:
+      do IO<Unit>:
+        IO.print("Dry run: 1 " ++ singular ++ ":")
+        IO.print("  " ++ name)
+    case first <> rest:
+      +xs : F.Strings = first <> rest
+      do IO<Unit>:
+        IO.print("Dry run: " ++ Nat.show(List.length(&2, String, xs)) ++ " " ++ plural ++ ":")
+        print_indented(xs)
+
+def pending_names(xs: S.History) -> F.Strings:
+  match xs:
+    case Nil{}: Nil{}
+    case S.Migration{_, name, _, _} <> rest: name <> pending_names(rest)
+
+def down_names(xs: S.DownHistory) -> F.Strings:
+  match xs:
+    case Nil{}: Nil{}
+    case S.DownMigration{_, _, down_name, _} <> rest: down_name <> down_names(rest)
 
 def print_dry_run(todo: S.History) -> IO(Unit):
-  match todo:
-    case Nil{}: IO.print("Dry run: 0 pending migrations.")
-    case [S.Migration{_, name, _, _}]:
-      do IO<Unit>:
-        IO.print("Dry run: 1 pending migration:")
-        IO.print("  " ++ name)
-    case first <> rest:
-      +xs : S.History = first <> rest
-      do IO<Unit>:
-        IO.print("Dry run: " ++ Nat.show(List.length(&2, S.Migration, xs)) ++ " pending migrations:")
-        print_pending_names(xs)
-
-def print_down_names(xs: S.DownHistory) -> IO(Unit):
-  match xs:
-    case Nil{}: IO.pure(Unit, Unit{})
-    case S.DownMigration{_, _, down_name, _} <> rest:
-      do IO<Unit>:
-        IO.print("  " ++ down_name)
-        print_down_names(rest)
+  print_dry_list(pending_names(todo), "pending migration", "pending migrations")
 
 def print_down_dry_run(plan: S.DownHistory) -> IO(Unit):
-  match plan:
-    case Nil{}: IO.print("Dry run: 0 migrations to roll back.")
-    case [S.DownMigration{_, _, down_name, _}]:
-      do IO<Unit>:
-        IO.print("Dry run: 1 migration to roll back:")
-        IO.print("  " ++ down_name)
-    case first <> rest:
-      +xs : S.DownHistory = first <> rest
-      do IO<Unit>:
-        IO.print("Dry run: " ++ Nat.show(List.length(&2, S.DownMigration, xs)) ++ " migrations to roll back:")
-        print_down_names(xs)
+  print_dry_list(down_names(plan), "migration to roll back", "migrations to roll back")
 
-def migrated(r: R.Outcome<U32>) -> IO(Unit):
+def finish_outcome(-A: Data, r: R.Outcome<A>, on_ok: A -> IO(Unit)) -> IO(Unit):
   match r:
-    case R.Good{db, n}:
+    case R.Good{db, value}:
       do IO<Unit>:
         R.close(db)
-        IO.print("Applied " ++ U32.show(n) ++ " migrations.")
-    case R.Bad{db, why}:
-      do IO<Unit>:
-        R.close(db)
-        IO.die(Unit, 1, why)
-    case R.Disconnected{why}: IO.die(Unit, 1, why)
-
-def rolled_back(r: R.Outcome<U32>) -> IO(Unit):
-  match r:
-    case R.Good{db, n}:
-      do IO<Unit>:
-        R.close(db)
-        IO.print("Rolled back " ++ U32.show(n) ++ " migrations.")
-    case R.Bad{db, why}:
-      do IO<Unit>:
-        R.close(db)
-        IO.die(Unit, 1, why)
-    case R.Disconnected{why}: IO.die(Unit, 1, why)
-
-def dry_ran(r: R.Outcome<S.History>) -> IO(Unit):
-  match r:
-    case R.Good{db, todo}:
-      do IO<Unit>:
-        R.close(db)
-        print_dry_run(todo)
-    case R.Bad{db, why}:
-      do IO<Unit>:
-        R.close(db)
-        IO.die(Unit, 1, why)
-    case R.Disconnected{why}: IO.die(Unit, 1, why)
-
-def down_dry_ran(r: R.Outcome<S.DownHistory>) -> IO(Unit):
-  match r:
-    case R.Good{db, plan}:
-      do IO<Unit>:
-        R.close(db)
-        print_down_dry_run(plan)
-    case R.Bad{db, why}:
-      do IO<Unit>:
-        R.close(db)
-        IO.die(Unit, 1, why)
-    case R.Disconnected{why}: IO.die(Unit, 1, why)
-
-def status_checked(r: R.Outcome<Mig.Statuses>) -> IO(Unit):
-  match r:
-    case R.Good{db, entries}:
-      do IO<Unit>:
-        R.close(db)
-        print_statuses(entries)
+        on_ok(value)
     case R.Bad{db, why}:
       do IO<Unit>:
         R.close(db)
@@ -273,23 +220,23 @@ def run_migrate_mode(mode: MigrateMode, ms: S.History, downs: Mig.DownMap, db: R
     case MigrateApply{}:
       do IO<Unit>:
         result : R.Outcome<U32> <- Mig.apply(ms, db)
-        migrated(result)
+        finish_outcome(U32, result, n => IO.print("Applied " ++ U32.show(n) ++ " migrations."))
     case MigrateDryRun{}:
       do IO<Unit>:
         result : R.Outcome<S.History> <- Mig.dry_run(ms, db)
-        dry_ran(result)
+        finish_outcome(S.History, result, print_dry_run)
     case MigrateStatus{}:
       do IO<Unit>:
         result : R.Outcome<Mig.Statuses> <- Mig.status(ms, db)
-        status_checked(result)
+        finish_outcome(Mig.Statuses, result, print_statuses)
     case MigrateDown{steps}:
       do IO<Unit>:
         result : R.Outcome<U32> <- Mig.down(ms, downs, steps, db)
-        rolled_back(result)
+        finish_outcome(U32, result, n => IO.print("Rolled back " ++ U32.show(n) ++ " migrations."))
     case MigrateDownDryRun{steps}:
       do IO<Unit>:
         result : R.Outcome<S.DownHistory> <- Mig.down_dry_run(ms, downs, steps, db)
-        down_dry_ran(result)
+        finish_outcome(S.DownHistory, result, print_down_dry_run)
 
 def with_db(mode: MigrateMode, r: Result<&1, &1, String, R.Db>, ms: S.History, downs: Mig.DownMap) -> IO(Unit):
   match r:
@@ -347,24 +294,11 @@ def sqlite_readonly(special: Bool, +path: String, mode: MigrateMode, ordered: S.
 def migrate_sqlite(mode: MigrateMode, +path: String, +dir: String) -> IO(Unit):
   match mode:
     case MigrateApply{}: migrate(MigrateApply{}, dir, R.open_sqlite(path))
-    case MigrateDryRun{}:
-      do IO<Unit>:
-        ordered : S.History <- load_migrations(dir)
-        sqlite_readonly(String.eq(path, ":memory:") || String.is_empty(path), path, MigrateDryRun{}, ordered, Mig.empty_downs())
-    case MigrateStatus{}:
-      do IO<Unit>:
-        ordered : S.History <- load_migrations(dir)
-        sqlite_readonly(String.eq(path, ":memory:") || String.is_empty(path), path, MigrateStatus{}, ordered, Mig.empty_downs())
-    case MigrateDown{steps}:
+    case +other:
       do IO<Unit>:
         +ordered : S.History <- load_migrations(dir)
-        downs : Mig.DownMap <- load_downs(ordered, dir)
-        sqlite_readonly(String.eq(path, ":memory:") || String.is_empty(path), path, MigrateDown{steps}, ordered, downs)
-    case MigrateDownDryRun{steps}:
-      do IO<Unit>:
-        +ordered : S.History <- load_migrations(dir)
-        downs : Mig.DownMap <- load_downs(ordered, dir)
-        sqlite_readonly(String.eq(path, ":memory:") || String.is_empty(path), path, MigrateDownDryRun{steps}, ordered, downs)
+        downs : Mig.DownMap <- load_downs_for(other, ordered, dir)
+        sqlite_readonly(String.eq(path, ":memory:") || String.is_empty(path), path, other, ordered, downs)
 
 def env_value(r: Result<&1, &1, U32 & String, String>, fallback: String) -> String:
   match r:

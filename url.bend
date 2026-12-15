@@ -403,11 +403,6 @@ def pick_nonempty(opt: Maybe<&2, String>, +primary: String, fallback: String) ->
     case Some{+v}: Bool.pick(String, String.is_empty(v), Bool.pick(String, String.is_empty(primary), fallback, primary), v)
     case None{}: Bool.pick(String, String.is_empty(primary), fallback, primary)
 
-def pick_opt_or(opt: Maybe<&2, String>, fallback: String) -> String:
-  match opt:
-    case Some{v}: v
-    case None{}: fallback
-
 def pick_port(opt_p: Maybe<&2, U32>, auth_p: Maybe<&2, U32>) -> U32:
   match opt_p auth_p:
     case Some{p} _: p
@@ -478,7 +473,7 @@ def finish_url(auth: Authority, path_db: String, opts: QueryOpts) -> Checked(PgU
   +is_unix = String.starts_with(final_host, "/")
   final_port = pick_port(q_port, a_port)
   +final_user = pick_nonempty(q_user, a_user, "postgres")
-  final_pass = pick_opt_or(q_pass, a_pass)
+  final_pass = Maybe.default(&2, String, q_pass, a_pass)
   final_db = pick_nonempty(q_db, path_db, final_user)
   final_ms = Maybe.default(&2, U32, q_ms, 10000)
   do Checked<PgUrl>:
