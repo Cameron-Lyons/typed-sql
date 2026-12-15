@@ -195,7 +195,7 @@ def main() -> IO(Unit):
     check(is_bad_param(D.param_decimal(R.Decimal{"NaN"})), "DECIMAL param rejects NaN")
     check(json_is("{}", "{}") && json_is("[]", "[]") && json_is("null", "null") && json_is("true", "true") && json_is("false", "false") && json_is("-0.5e+2", "-0.5e+2"), "JSON primitives")
     check(json_is("{\"a\":[1,true,{\"b\":\"hi\\n\\u0041\\\"\\\\\"}]}", "{\"a\":[1,true,{\"b\":\"hi\\n\\u0041\\\"\\\\\"}]}"), "JSON nested and escapes")
-    check(rejected(D.Json, D.read_json("")) && rejected(D.Json, D.read_json("{a:1}")) && rejected(D.Json, D.read_json("[1,]")) && rejected(D.Json, D.read_json("01")) && rejected(D.Json, D.read_json("\"unterminated")) && rejected(D.Json, D.read_json("true false")) && rejected(D.Json, D.read_json("\"\\x\"")) && rejected(D.Json, D.read_json("\"\\u123g\"")), "JSON malformed rejection")
+    check(rejected(D.Json, D.read_json("")) && rejected(D.Json, D.read_json("{a:1}")) && rejected(D.Json, D.read_json("[1,]")) && rejected(D.Json, D.read_json("{\"a\":1,}")) && rejected(D.Json, D.read_json("01")) && rejected(D.Json, D.read_json("\"unterminated")) && rejected(D.Json, D.read_json("true false")) && rejected(D.Json, D.read_json("\"\\x\"")) && rejected(D.Json, D.read_json("\"\\u123g\"")), "JSON malformed rejection")
     check(is_bad_param(D.param_json(R.Json{"[1,]"})), "JSON param rejects invalid JSON")
     rows : R.Rows = [Some{"first"}] <> input_rows(20000n, [[Some{"last"}]])
     check(decoded_batch(D.read_rows(~String, ~string_row, rows), 20000n), "large result set preserves row order")
